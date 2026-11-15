@@ -24,7 +24,12 @@ interface AuthState {
   token: string | null
   clinica: Clinica | null
   isAuthenticated: boolean
-  setAuth: (user: User, token: string, clinica?: Clinica | null) => void
+  setAuth: (
+    user: User,
+    token: string,
+    clinica?: Clinica | null,
+    refreshToken?: string | null,
+  ) => void
   setClinica: (clinica: Clinica | null) => void
   logout: () => void
 }
@@ -36,13 +41,16 @@ export const useAuthStore = create<AuthState>()(
       token: null,
       clinica: null,
       isAuthenticated: false,
-      setAuth: (user, token, clinica = null) => {
+      setAuth: (user, token, clinica = null, refreshToken?: string | null) => {
         // ADMIN não deve ter clínica vinculada
         const isUserAdmin = user.role?.toUpperCase() === 'ADMIN'
         const clinicaToSave = isUserAdmin ? null : clinica
         
         // Salvar token no localStorage
         localStorage.setItem('token', token)
+        if (refreshToken) {
+          localStorage.setItem('refresh_token', refreshToken)
+        }
         
         // Salvar no estado do Zustand (que será persistido automaticamente)
         set({ 
@@ -74,6 +82,7 @@ export const useAuthStore = create<AuthState>()(
       logout: () => {
         // Limpar todos os dados de autenticação
         localStorage.removeItem('token')
+        localStorage.removeItem('refresh_token')
         localStorage.removeItem('auth-storage')
         localStorage.removeItem('clinica-storage')
         

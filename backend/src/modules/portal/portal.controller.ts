@@ -1,8 +1,21 @@
-import { Body, Controller, Get, Headers, Param, Post, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { PortalService } from './portal.service';
 import { AgendarDto } from './dto/agendar.dto';
 import { AcessarDto } from './dto/acessar.dto';
 import { AlterarConsultaDto } from './dto/alterar-consulta.dto';
+import { VerificarOtpDto } from './dto/verificar-otp.dto';
+import { ConsentDto } from './dto/consent.dto';
+import { FormResponseDto } from './dto/form-response.dto';
+import { NpsDto } from './dto/nps.dto';
 
 @Controller('portal')
 export class PortalController {
@@ -19,8 +32,24 @@ export class PortalController {
   }
 
   @Get(':slug/consultas')
-  consultas(@Param('slug') slug: string, @Headers('authorization') authorization?: string) {
+  consultas(
+    @Param('slug') slug: string,
+    @Headers('authorization') authorization?: string,
+  ) {
     return this.portalService.minhasConsultas(slug, authorization);
+  }
+
+  @Get(':slug/forms')
+  forms(@Param('slug') slug: string) {
+    return this.portalService.listFormTemplates(slug);
+  }
+
+  @Get(':slug/dependentes')
+  dependentes(
+    @Param('slug') slug: string,
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.portalService.listDependents(slug, authorization);
   }
 
   @Post(':slug/agendar')
@@ -31,6 +60,38 @@ export class PortalController {
   @Post(':slug/acessar')
   acessar(@Param('slug') slug: string, @Body() dto: AcessarDto) {
     return this.portalService.acessar(slug, dto);
+  }
+
+  @Post(':slug/verificar-otp')
+  verificarOtp(@Param('slug') slug: string, @Body() dto: VerificarOtpDto) {
+    return this.portalService.verificarOtp(slug, dto);
+  }
+
+  @Post(':slug/consentimentos')
+  consent(
+    @Param('slug') slug: string,
+    @Body() dto: ConsentDto,
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.portalService.recordConsent(slug, authorization, dto);
+  }
+
+  @Post(':slug/forms')
+  submitForm(
+    @Param('slug') slug: string,
+    @Body() dto: FormResponseDto,
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.portalService.submitForm(slug, authorization, dto);
+  }
+
+  @Post(':slug/nps')
+  nps(
+    @Param('slug') slug: string,
+    @Body() dto: NpsDto,
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.portalService.submitNps(slug, authorization, dto);
   }
 
   @Put(':slug/consultas/:id')

@@ -64,6 +64,47 @@ model clinicas {
   owner             users?                   @relation("ClinicaOwner", fields: [ownerId], references: [id])
   plano             planos?                  @relation(fields: [planoId], references: [id])
   expedientes       clinica_expedientes[]
+  audit_logs        audit_logs[]
+  clinica_flags     clinica_feature_flags[]
+  onboarding        onboarding_progress?
+  import_jobs       import_jobs[]
+  appointment_types appointment_types[]
+  resources         resources[]
+  waitlist_entries  waitlist_entries[]
+  holidays          holidays[]
+  professional_leaves professional_leaves[]
+  session_packages  session_packages[]
+  agenda_rules      clinica_agenda_rules?
+  message_providers message_provider_configs[]
+  message_templates message_templates[]
+  message_outbox    message_outbox[]
+  message_deliveries message_deliveries[]
+  patient_consents  patient_channel_consents[]
+  comm_campaigns    comm_campaigns[]
+  message_rules     message_rules?
+  patient_otps      patient_otps[]
+  consent_records   consent_records[]
+  form_templates    form_templates[]
+  form_responses    form_responses[]
+  patient_doc_shares patient_document_shares[]
+  dependent_links   dependent_links[]
+  nps_responses     nps_responses[]
+  chart_templates   chart_templates[]
+  allergies         allergies[]
+  medications_active medications_active[]
+  vital_signs       vital_signs[]
+  medical_documents medical_documents[]
+  signature_events  signature_events[]
+  tele_visits       tele_visits[]
+  ai_transcripts    ai_transcript_drafts[]
+  saved_reports     saved_reports[]
+  metric_snapshots  metric_snapshots[]
+  crm_segments      crm_segments[]
+  stock_items       stock_items[]
+  stock_movements   stock_movements[]
+  internal_tasks    internal_tasks[]
+  api_keys          api_keys[]
+  webhook_endpoints webhook_endpoints[]
 
   @@index([ownerId])
   @@index([planoId])
@@ -100,18 +141,160 @@ model consultas {
   nomeConvenio   String?
   formaPagamento consultas_forma_pagamento?
   archived       Boolean          @default(false)
+  /// Fase 1 — tipo de agendamento
+  appointmentTypeId String?
+  resourceId     String?
+  durationMin    Int?
+  encaixe        Boolean          @default(false)
+  teleconsulta   Boolean          @default(false)
+  sessionPackageId String?
+  recurrenceGroupId String?
+  confirmedAt    DateTime?
+  checkInAt      DateTime?
+  waitingAt      DateTime?
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  cancelledAt    DateTime?
+  noShowAt       DateTime?
   createdAt      DateTime         @default(now())
   updatedAt      DateTime
   clinicas       clinicas         @relation(fields: [clinicaId], references: [id])
   pacientes      pacientes        @relation(fields: [pacienteId], references: [id])
   profissionais  profissionais    @relation(fields: [profissionalId], references: [id])
+  appointment_type appointment_types? @relation(fields: [appointmentTypeId], references: [id])
+  resource       resources?       @relation(fields: [resourceId], references: [id])
+  session_package session_packages? @relation(fields: [sessionPackageId], references: [id])
   prescricoes    prescricoes[]
   prontuarios    prontuarios?
 
   @@index([clinicaId], map: "consultas_clinicaId_fkey")
+  @@index([clinicaId, dataHora])
   @@index([dataHora])
   @@index([pacienteId])
   @@index([profissionalId])
+  @@index([appointmentTypeId])
+  @@index([resourceId])
+  @@index([sessionPackageId])
+  @@index([status, clinicaId])
+}
+
+model appointment_types {
+  id          String   @id
+  clinicaId   String
+  code        String
+  name        String
+  durationMin Int      @default(30)
+  color       String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime
+  clinicas    clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  consultas   consultas[]
+
+  @@unique([clinicaId, code])
+  @@index([clinicaId, active])
+}
+
+model resources {
+  id        String   @id
+  clinicaId String
+  name      String
+  type      String   @default("SALA") // SALA | EQUIPAMENTO
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+  clinicas  clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  consultas consultas[]
+
+  @@index([clinicaId, active])
+}
+
+model waitlist_entries {
+  id             String   @id
+  clinicaId      String
+  pacienteId     String
+  profissionalId String?
+  periodStart    DateTime?
+  periodEnd      DateTime?
+  notes          String?  @db.Text
+  status         String   @default("WAITING") // WAITING | OFFERED | ACCEPTED | EXPIRED | CANCELLED
+  offeredConsultaId String?
+  offeredUntil   DateTime?
+  priority       Int      @default(0)
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime
+  clinicas       clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes      pacientes @relation(fields: [pacienteId], references: [id])
+  profissionais  profissionais? @relation(fields: [profissionalId], references: [id])
+
+  @@index([clinicaId, status, active])
+  @@index([pacienteId])
+  @@index([profissionalId])
+}
+
+model holidays {
+  id        String   @id
+  clinicaId String
+  date      DateTime @db.Date
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+  clinicas  clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicaId, date])
+  @@index([clinicaId])
+}
+
+model professional_leaves {
+  id             String   @id
+  clinicaId      String
+  profissionalId String
+  startAt        DateTime
+  endAt          DateTime
+  reason         String?
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime
+  clinicas       clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  profissionais  profissionais @relation(fields: [profissionalId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, profissionalId])
+  @@index([profissionalId, startAt, endAt])
+}
+
+model session_packages {
+  id             String   @id
+  clinicaId      String
+  pacienteId     String
+  profissionalId String?
+  totalSessions  Int
+  usedSessions   Int      @default(0)
+  name           String?
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime
+  clinicas       clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes      pacientes @relation(fields: [pacienteId], references: [id])
+  profissionais  profissionais? @relation(fields: [profissionalId], references: [id])
+  consultas      consultas[]
+
+  @@index([clinicaId, pacienteId])
+  @@index([profissionalId])
+}
+
+model clinica_agenda_rules {
+  id                    String   @id
+  clinicaId             String   @unique
+  minAntecedenciaHoras  Int      @default(0)
+  maxAntecedenciaDias   Int      @default(60)
+  cancelamentoLimiteHoras Int    @default(12)
+  maxAgendamentosSimultaneos Int @default(3)
+  retornoGratuitoDias   Int      @default(30)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime
+  clinicas              clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
 }
 
 model documentos {
@@ -165,6 +348,188 @@ model logs {
   @@index([userId])
 }
 
+/// Audit trail — summaryDiff must never contain clinical PII
+model audit_logs {
+  id          String   @id
+  clinicaId   String?
+  userId      String?
+  role        String?
+  action      String
+  entity      String?
+  entityId    String?
+  summaryDiff String?  @db.Text
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+  clinicas    clinicas? @relation(fields: [clinicaId], references: [id])
+
+  @@index([clinicaId, createdAt])
+  @@index([userId, createdAt])
+  @@index([entity, entityId])
+  @@index([action])
+}
+
+model permissions {
+  id          String   @id
+  code        String   @unique
+  description String?
+  module      String
+  createdAt   DateTime @default(now())
+  role_permissions role_permissions[]
+  user_permissions user_permissions[]
+}
+
+model role_permissions {
+  id           String      @id
+  role         users_role
+  permissionId String
+  createdAt    DateTime    @default(now())
+  permission   permissions @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([role, permissionId])
+  @@index([permissionId])
+}
+
+model user_permissions {
+  id           String      @id
+  userId       String
+  permissionId String
+  granted      Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime
+  users        users       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission   permissions @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, permissionId])
+  @@index([permissionId])
+}
+
+model refresh_tokens {
+  id        String    @id
+  userId    String
+  tokenHash String
+  expiresAt DateTime
+  revokedAt DateTime?
+  replacedBy String?
+  ip        String?
+  userAgent String?
+  createdAt DateTime  @default(now())
+  users     users     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tokenHash])
+  @@index([expiresAt])
+}
+
+model user_sessions {
+  id           String    @id
+  userId       String
+  refreshId    String?
+  ip           String?
+  userAgent    String?
+  lastSeenAt   DateTime  @default(now())
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  users        users     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+}
+
+model user_mfa {
+  id            String    @id
+  userId        String    @unique
+  secretEnc     String
+  enabled       Boolean   @default(false)
+  backupCodes   String?   @db.Text
+  verifiedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime
+  users         users     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model login_attempts {
+  id        String   @id
+  email     String
+  ip        String?
+  success   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
+}
+
+model feature_flags {
+  id          String   @id
+  code        String   @unique
+  name        String
+  description String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime
+  clinica_flags clinica_feature_flags[]
+}
+
+model clinica_feature_flags {
+  id        String   @id
+  clinicaId String
+  flagId    String
+  enabled   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+  clinicas  clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  flag      feature_flags @relation(fields: [flagId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicaId, flagId])
+  @@index([clinicaId])
+  @@index([flagId])
+}
+
+model onboarding_progress {
+  id            String   @id
+  clinicaId     String   @unique
+  logoDone      Boolean  @default(false)
+  coresDone     Boolean  @default(false)
+  especialidadesDone Boolean @default(false)
+  profissionaisDone Boolean @default(false)
+  expedienteDone Boolean @default(false)
+  portalDone    Boolean  @default(false)
+  completedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime
+  clinicas      clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+}
+
+model import_jobs {
+  id           String   @id
+  clinicaId    String
+  userId       String
+  type         String   @default("PACIENTES")
+  status       String   @default("PENDING")
+  totalRows    Int      @default(0)
+  successRows  Int      @default(0)
+  errorRows    Int      @default(0)
+  reportJson   String?  @db.Text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime
+  clinicas     clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  users        users    @relation(fields: [userId], references: [id])
+  errors       import_row_errors[]
+
+  @@index([clinicaId, createdAt])
+  @@index([userId])
+}
+
+model import_row_errors {
+  id        String   @id
+  jobId     String
+  rowNumber Int
+  rawData   String?  @db.Text
+  message   String   @db.Text
+  createdAt DateTime @default(now())
+  job       import_jobs @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+}
+
 model notificacoes {
   id        String            @id
   userId    String
@@ -197,6 +562,19 @@ model pacientes {
   updatedAt          DateTime
   consultas          consultas[]
   documentos         documentos[]
+  waitlist_entries   waitlist_entries[]
+  session_packages   session_packages[]
+  channel_consents   patient_channel_consents[]
+  consent_records    consent_records[]
+  form_responses     form_responses[]
+  document_shares    patient_document_shares[]
+  dependent_as_guardian dependent_links[] @relation("DependentGuardian")
+  dependent_as_child    dependent_links[] @relation("DependentChild")
+  nps_responses      nps_responses[]
+  allergies          allergies[]
+  medications_active medications_active[]
+  vital_signs        vital_signs[]
+  medical_documents  medical_documents[]
   clinica            clinicas?    @relation(fields: [clinicaId], references: [id])
   medicoPreferencial profissionais? @relation("PacienteMedicoPreferencial", fields: [medicoPreferencialId], references: [id])
 
@@ -239,6 +617,9 @@ model profissionais {
   users           users          @relation(fields: [userId], references: [id], onDelete: Cascade)
   pacientesPreferenciais pacientes[] @relation("PacienteMedicoPreferencial")
   secretariasMedicos secretarias_medicos[]
+  waitlist_entries waitlist_entries[]
+  professional_leaves professional_leaves[]
+  session_packages session_packages[]
 
   @@index([clinicaId], map: "profissionais_clinicaId_fkey")
   @@index([especialidadeId], map: "profissionais_especialidadeId_fkey")
@@ -253,12 +634,24 @@ model prontuarios {
   diagnostico     String?       @db.Text
   conduta         String?       @db.Text
   observacoes     String?       @db.Text
+  /// Fase 4 — template e imutabilidade pós-assinatura
+  chartTemplateId String?
+  signedAt        DateTime?
+  signedByUserId  String?
+  locked          Boolean       @default(false)
   createdAt       DateTime      @default(now())
   updatedAt       DateTime
   evolucoes       evolucoes[]
   prescricoes     prescricoes[]
   anexos          anexos_prontuario[]
+  chart_versions  chart_versions[]
+  chart_addenda   chart_addenda[]
+  prescription_items prescription_items[]
+  signature_events signature_events[]
+  chart_template  chart_templates? @relation(fields: [chartTemplateId], references: [id])
   consultas       consultas     @relation(fields: [consultaId], references: [id], onDelete: Cascade)
+
+  @@index([chartTemplateId])
 }
 
 model anexos_prontuario {
@@ -269,11 +662,13 @@ model anexos_prontuario {
   url          String
   tipo         String?     // MIME type
   tamanho      Int?        // Tamanho em bytes
+  active       Boolean     @default(true)
   createdAt    DateTime    @default(now())
   updatedAt    DateTime
   prontuarios  prontuarios @relation(fields: [prontuarioId], references: [id], onDelete: Cascade)
 
   @@index([prontuarioId])
+  @@index([prontuarioId, active])
 }
 
 model secretarias_medicos {
@@ -299,6 +694,7 @@ model users {
   role          users_role     @default(SECRETARIA)
   clinicaId     String?
   active        Boolean        @default(true)
+  mfaRequired   Boolean        @default(false)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime
   notificacoes  notificacoes[]
@@ -306,6 +702,11 @@ model users {
   clinica       clinicas?     @relation(fields: [clinicaId], references: [id])
   clinicasCriadas clinicas[]   @relation("ClinicaOwner")
   secretariasMedicos secretarias_medicos[]
+  user_permissions user_permissions[]
+  refresh_tokens refresh_tokens[]
+  user_sessions  user_sessions[]
+  user_mfa       user_mfa?
+  import_jobs    import_jobs[]
 
   @@index([clinicaId])
 }
@@ -325,6 +726,569 @@ enum notificacoes_tipo {
   OUTROS
 }
 
+/// Fase 2 — Comunicação multicanal
+model message_provider_configs {
+  id         String   @id
+  clinicaId  String
+  channel    String
+  name       String
+  configJson String?  @db.Text
+  enabled    Boolean  @default(true)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime
+  clinicas   clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicaId, channel])
+  @@index([clinicaId, enabled])
+}
+
+model message_templates {
+  id        String   @id
+  clinicaId String
+  code      String
+  name      String
+  channel   String
+  subject   String?
+  body      String   @db.Text
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+  clinicas  clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  outbox    message_outbox[]
+
+  @@unique([clinicaId, code, channel])
+  @@index([clinicaId, active])
+}
+
+model message_outbox {
+  id             String    @id
+  clinicaId      String
+  templateId     String?
+  channel        String
+  toAddress      String
+  subject        String?
+  body           String    @db.Text
+  status         String    @default("PENDING")
+  scheduledAt    DateTime  @default(now())
+  sentAt         DateTime?
+  attempts       Int       @default(0)
+  lastError      String?   @db.Text
+  consultaId     String?
+  pacienteId     String?
+  campaignId     String?
+  idempotencyKey String?
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime
+  clinicas       clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  template       message_templates? @relation(fields: [templateId], references: [id])
+  campaign       comm_campaigns? @relation(fields: [campaignId], references: [id])
+  deliveries     message_deliveries[]
+
+  @@unique([clinicaId, idempotencyKey])
+  @@index([clinicaId, status, scheduledAt])
+  @@index([consultaId])
+  @@index([pacienteId])
+  @@index([campaignId])
+  @@index([templateId])
+}
+
+model message_deliveries {
+  id            String   @id
+  clinicaId     String
+  outboxId      String
+  provider      String
+  providerMsgId String?
+  status        String
+  rawResponse   String?  @db.Text
+  createdAt     DateTime @default(now())
+  clinicas      clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  outbox        message_outbox @relation(fields: [outboxId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId])
+  @@index([outboxId])
+}
+
+model patient_channel_consents {
+  id         String    @id
+  clinicaId  String
+  pacienteId String
+  channel    String
+  granted    Boolean   @default(false)
+  source     String?
+  grantedAt  DateTime?
+  revokedAt  DateTime?
+  active     Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime
+  clinicas   clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes  pacientes @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicaId, pacienteId, channel])
+  @@index([clinicaId, channel, granted])
+}
+
+model comm_campaigns {
+  id          String    @id
+  clinicaId   String
+  name        String
+  channel     String
+  templateId  String?
+  status      String    @default("DRAFT")
+  scheduledAt DateTime?
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime
+  clinicas    clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  outbox      message_outbox[]
+
+  @@index([clinicaId, status])
+}
+
+model message_rules {
+  id                    String   @id
+  clinicaId             String   @unique
+  confirmacaoHorasAntes Int      @default(48)
+  lembreteHorasAntes    Int      @default(24)
+  lembreteDiaAtivo      Boolean  @default(true)
+  posConsultaAtivo      Boolean  @default(false)
+  aniversarioAtivo      Boolean  @default(false)
+  channelPreferido      String   @default("WHATSAPP")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime
+  clinicas              clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+}
+
+/// Fase 3 — Portal
+model patient_otps {
+  id          String    @id
+  clinicaId   String
+  /// Hash do CPF (não armazenar CPF em claro no OTP)
+  cpfHash     String
+  pacienteId  String?
+  codeHash    String
+  channel     String    @default("SMS")
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  clinicas    clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, cpfHash, active])
+  @@index([expiresAt])
+}
+
+model consent_records {
+  id         String   @id
+  clinicaId  String
+  pacienteId String
+  type       String   // LGPD_TRATAMENTO | MARKETING | TELEMEDICINA | PORTAL
+  version    String   @default("1")
+  granted    Boolean
+  ip         String?
+  userAgent  String?
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  clinicas   clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes  pacientes @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, pacienteId, type])
+}
+
+model form_templates {
+  id          String   @id
+  clinicaId   String
+  code        String
+  name        String
+  /// JSON schema simples: [{ "id", "label", "type", "required" }]
+  schemaJson  String   @db.Text
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime
+  clinicas    clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  responses   form_responses[]
+
+  @@unique([clinicaId, code])
+  @@index([clinicaId, active])
+}
+
+model form_responses {
+  id           String   @id
+  clinicaId    String
+  templateId   String
+  pacienteId   String
+  consultaId   String?
+  answersJson  String   @db.Text
+  submittedAt  DateTime @default(now())
+  active       Boolean  @default(true)
+  clinicas     clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  template     form_templates @relation(fields: [templateId], references: [id])
+  pacientes    pacientes @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, pacienteId])
+  @@index([templateId])
+  @@index([consultaId])
+}
+
+model patient_document_shares {
+  id         String    @id
+  clinicaId  String
+  pacienteId String
+  title      String
+  /// URL assinada / path interno — nunca expor bucket aberto
+  storageKey String
+  expiresAt  DateTime?
+  active     Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  clinicas   clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes  pacientes @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, pacienteId])
+}
+
+model dependent_links {
+  id              String   @id
+  clinicaId       String
+  guardianId      String
+  dependentId     String
+  relationship    String?
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  clinicas        clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  guardian        pacientes @relation("DependentGuardian", fields: [guardianId], references: [id], onDelete: Cascade)
+  dependent       pacientes @relation("DependentChild", fields: [dependentId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicaId, guardianId, dependentId])
+  @@index([clinicaId, guardianId])
+}
+
+model nps_responses {
+  id         String   @id
+  clinicaId  String
+  pacienteId String?
+  consultaId String?
+  score      Int
+  comment    String?  @db.Text
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  clinicas   clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes  pacientes? @relation(fields: [pacienteId], references: [id])
+
+  @@index([clinicaId, createdAt])
+  @@index([pacienteId])
+}
+
+/// Fase 4 — Prontuário de referência
+model chart_templates {
+  id          String   @id
+  clinicaId   String
+  code        String
+  name        String
+  /// JSON fields: [{ id, label, type, required }]
+  fieldsJson  String   @db.Text
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime
+  clinicas    clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  prontuarios prontuarios[]
+
+  @@unique([clinicaId, code])
+  @@index([clinicaId, active])
+}
+
+model chart_versions {
+  id           String   @id
+  prontuarioId String
+  version      Int
+  snapshotJson String   @db.Text
+  createdBy    String?
+  createdAt    DateTime @default(now())
+  prontuarios  prontuarios @relation(fields: [prontuarioId], references: [id], onDelete: Cascade)
+
+  @@unique([prontuarioId, version])
+  @@index([prontuarioId])
+}
+
+model chart_addenda {
+  id           String   @id
+  prontuarioId String
+  content      String   @db.Text
+  createdBy    String?
+  createdAt    DateTime @default(now())
+  prontuarios  prontuarios @relation(fields: [prontuarioId], references: [id], onDelete: Cascade)
+
+  @@index([prontuarioId])
+}
+
+model allergies {
+  id         String    @id
+  clinicaId  String
+  pacienteId String
+  substance  String
+  reaction   String?
+  severity   String?   // LEVE | MODERADA | GRAVE
+  active     Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime
+  clinicas   clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes  pacientes @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, pacienteId, active])
+}
+
+model medications_active {
+  id         String    @id
+  clinicaId  String
+  pacienteId String
+  name       String
+  dose       String?
+  frequency  String?
+  startedAt  DateTime?
+  endedAt    DateTime?
+  active     Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime
+  clinicas   clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes  pacientes @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, pacienteId, active])
+}
+
+model vital_signs {
+  id         String   @id
+  clinicaId  String
+  pacienteId String
+  consultaId String?
+  recordedAt DateTime @default(now())
+  paSistolica Int?
+  paDiastolica Int?
+  fc         Int?
+  fr         Int?
+  temperatura Float?
+  pesoKg     Float?
+  alturaCm   Float?
+  spo2       Int?
+  notes      String?
+  active     Boolean  @default(true)
+  clinicas   clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes  pacientes @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, pacienteId, recordedAt])
+  @@index([consultaId])
+}
+
+model prescription_items {
+  id           String   @id
+  prontuarioId String
+  medication   String
+  dose         String?
+  route        String?
+  frequency    String?
+  duration     String?
+  instructions String?  @db.Text
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  prontuarios  prontuarios @relation(fields: [prontuarioId], references: [id], onDelete: Cascade)
+
+  @@index([prontuarioId, active])
+}
+
+model medical_documents {
+  id         String    @id
+  clinicaId  String
+  pacienteId String
+  title      String
+  storageKey String
+  mimeType   String?
+  active     Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  clinicas   clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  pacientes  pacientes @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, pacienteId])
+}
+
+model signature_events {
+  id           String   @id
+  clinicaId    String
+  prontuarioId String
+  userId       String
+  method       String   @default("LOGIN") // LOGIN | CERTIFICATE
+  signedAt     DateTime @default(now())
+  clinicas     clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  prontuarios  prontuarios @relation(fields: [prontuarioId], references: [id], onDelete: Cascade)
+
+  @@index([prontuarioId])
+  @@index([clinicaId])
+}
+
+model tele_visits {
+  id           String    @id
+  clinicaId    String
+  consultaId   String    @unique
+  roomUrl      String?
+  status       String    @default("SCHEDULED") // SCHEDULED | LIVE | ENDED
+  startedAt    DateTime?
+  endedAt      DateTime?
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime
+  clinicas     clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, status])
+}
+
+model ai_transcript_drafts {
+  id           String   @id
+  clinicaId    String
+  consultaId   String
+  draftText    String   @db.Text
+  status       String   @default("DRAFT") // DRAFT | REVIEWED | DISCARDED
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime
+  clinicas     clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, consultaId])
+}
+
+/// Fase 6 — BI / CRM / estoque (sem custo financeiro)
+model saved_reports {
+  id         String   @id
+  clinicaId  String
+  name       String
+  type       String
+  configJson String?  @db.Text
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime
+  clinicas   clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, active])
+}
+
+model metric_snapshots {
+  id        String   @id
+  clinicaId String
+  metric    String
+  value     Float
+  period    String
+  capturedAt DateTime @default(now())
+  clinicas  clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, metric, period])
+}
+
+model crm_segments {
+  id          String   @id
+  clinicaId   String
+  name        String
+  filterJson  String?  @db.Text
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime
+  clinicas    clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, active])
+}
+
+model stock_items {
+  id          String   @id
+  clinicaId   String
+  name        String
+  sku         String?
+  unit        String   @default("UN")
+  quantity    Int      @default(0)
+  minQuantity Int      @default(0)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime
+  clinicas    clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  movements   stock_movements[]
+
+  @@unique([clinicaId, sku])
+  @@index([clinicaId, active])
+}
+
+model stock_movements {
+  id        String   @id
+  clinicaId String
+  itemId    String
+  delta     Int
+  reason    String?
+  createdAt DateTime @default(now())
+  clinicas  clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  item      stock_items @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, itemId])
+}
+
+model internal_tasks {
+  id          String    @id
+  clinicaId   String
+  title       String
+  description String?   @db.Text
+  status      String    @default("OPEN") // OPEN | DONE | CANCELLED
+  dueAt       DateTime?
+  assigneeId  String?
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime
+  clinicas    clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, status, active])
+}
+
+/// Fase 7 — Plataforma
+model api_keys {
+  id         String    @id
+  clinicaId  String
+  name       String
+  keyHash    String
+  prefix     String
+  lastUsedAt DateTime?
+  active     Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  revokedAt  DateTime?
+  clinicas   clinicas  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, active])
+  @@index([prefix])
+}
+
+model webhook_endpoints {
+  id        String   @id
+  clinicaId String
+  url       String
+  secret    String?
+  events    String   @db.Text
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+  clinicas  clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  deliveries webhook_deliveries[]
+
+  @@index([clinicaId, active])
+}
+
+model webhook_deliveries {
+  id         String    @id
+  endpointId String
+  event      String
+  payload    String    @db.Text
+  status     String    @default("PENDING")
+  attempts   Int       @default(0)
+  lastError  String?   @db.Text
+  deliveredAt DateTime?
+  createdAt  DateTime  @default(now())
+  endpoint   webhook_endpoints @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@index([endpointId, status])
+}
+
 enum users_role {
   ADMIN
   MEDICO
@@ -341,6 +1305,8 @@ enum clinicas_status_plataforma {
 enum consultas_status {
   AGENDADA
   CONFIRMADA
+  CHEGOU
+  EM_ESPERA
   EM_ATENDIMENTO
   ATENDIDA
   CANCELADA

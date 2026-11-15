@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { MaskedInput } from '@/components/ui/masked-input'
+import { ImportPacientesDialog } from '@/components/pacientes/ImportPacientesDialog'
 import { useToast } from '@/components/ui/use-toast'
 import { Plus, Search, Edit, Trash2, Eye } from 'lucide-react'
 import api from '@/lib/axios'
@@ -93,6 +94,7 @@ export default function PacientesPage() {
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [editingPaciente, setEditingPaciente] = useState<Paciente | null>(null)
   const [viewingPaciente, setViewingPaciente] = useState<Paciente | null>(null)
   const { toast } = useToast()
@@ -352,10 +354,15 @@ export default function PacientesPage() {
               Gerencie o cadastro de pacientes
             </p>
           </div>
-          <Button onClick={handleNew}>
-            <Plus className="mr-2 h-4 w-4" />
-            Novo Paciente
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              Importar CSV
+            </Button>
+            <Button onClick={handleNew}>
+              <Plus className="mr-2 h-4 w-4" />
+              Novo Paciente
+            </Button>
+          </div>
         </div>
 
         <Card>
@@ -721,6 +728,12 @@ export default function PacientesPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        <ImportPacientesDialog
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          onDone={loadPacientes}
+        />
       </div>
     </MainLayout>
   )

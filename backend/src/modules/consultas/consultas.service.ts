@@ -1,11 +1,36 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { consultas_forma_pagamento, consultas_status } from '@prisma/client';
 import { FinalizarConsultaDto } from './dto/finalizar-consulta.dto';
+import {
+  assertSameClinica,
+  AuthUser,
+  isSystemAdmin,
+} from '../../common/tenant/tenant.util';
 
 @Injectable()
 export class ConsultasService {
   constructor(private prisma: PrismaService) {}
+
+  private async assertConsultaAccess(id: string, user: AuthUser) {
+    const consulta = await this.prisma.consultas.findUnique({
+      where: { id },
+      select: { id: true, clinicaId: true },
+    });
+    if (!consulta) {
+      throw new NotFoundException('Consulta não encontrada');
+    }
+    assertSameClinica(
+      consulta.clinicaId,
+      user.clinicaId || undefined,
+      isSystemAdmin(user),
+    );
+    return consulta;
+  }
 
   async findAll(filters: {
     status?: consultas_status;
@@ -15,7 +40,7 @@ export class ConsultasService {
     includeArchived?: boolean;
   }) {
     const where: any = {
-      archived: filters.includeArchived ? undefined : false, // Por padrão, não mostrar arquivadas
+      archived: filters.includeArchived ? undefined : false,
       ...(filters.status && { status: filters.status }),
       ...(filters.profissionalId && {
         profissionalId: filters.profissionalId,
@@ -43,8 +68,6 @@ export class ConsultasService {
 
   async findOne(id: string, clinicaId?: string) {
     const where: any = { id };
-    
-    // Se fornecido clinicaId, garantir que a consulta pertence à clínica
     if (clinicaId) {
       where.clinicaId = clinicaId;
     }
@@ -68,21 +91,29 @@ export class ConsultasService {
     });
   }
 
-  async updateStatus(id: string, status: consultas_status) {
+  async updateStatus(id: string, status: consultas_status, user: AuthUser) {
+    await this.assertConsultaAccess(id, user);
     return this.prisma.consultas.update({
       where: { id },
       data: { status },
     });
   }
 
-  async iniciarAtendimento(id: string) {
+  async iniciarAtendimento(id: string, user: AuthUser) {
+    await this.assertConsultaAccess(id, user);
     return this.prisma.consultas.update({
       where: { id },
       data: { status: 'EM_ATENDIMENTO' },
     });
   }
 
-  async finalizarAtendimento(id: string, dto: FinalizarConsultaDto) {
+  async finalizarAtendimento(
+    id: string,
+    dto: FinalizarConsultaDto,
+    user: AuthUser,
+  ) {
+    await this.assertConsultaAccess(id, user);
+
     if (!dto?.formaPagamento) {
       throw new BadRequestException('Informe a forma de pagamento');
     }
@@ -116,7 +147,8 @@ export class ConsultasService {
     });
   }
 
-  async arquivar(id: string) {
+  async arquivar(id: string, user: AuthUser) {
+    await this.assertConsultaAccess(id, user);
     return this.prisma.consultas.update({
       where: { id },
       data: {
@@ -126,7 +158,8 @@ export class ConsultasService {
     });
   }
 
-  async desarquivar(id: string) {
+  async desarquivar(id: string, user: AuthUser) {
+    await this.assertConsultaAccess(id, user);
     return this.prisma.consultas.update({
       where: { id },
       data: {
@@ -136,5 +169,3 @@ export class ConsultasService {
     });
   }
 }
-
-

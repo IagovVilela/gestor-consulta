@@ -24,6 +24,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/components/ui/use-toast'
 import { Plus, FileText, Pill, Calendar, Copy, Paperclip, Download, Trash2 } from 'lucide-react'
+import { ClinicalPanel } from '@/components/prontuario/ClinicalPanel'
 import api from '@/lib/axios'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -67,6 +68,8 @@ interface Anexo {
 
 interface Prontuario {
   id: string
+  locked?: boolean
+  signedAt?: string | null
   consulta?: {
     id: string
     dataHora: string
@@ -782,10 +785,30 @@ function ProntuarioPageContent() {
               <Button
                 variant="outline"
                 onClick={handleEditProntuario}
+                disabled={!!prontuario.locked}
               >
-                Editar Prontuário
+                {prontuario.locked ? 'Assinado (bloqueado)' : 'Editar Prontuário'}
               </Button>
             </div>
+            <ClinicalPanel
+              pacienteId={
+                prontuario.consulta?.paciente?.id ||
+                prontuario.consulta?.pacientes?.id ||
+                selectedPaciente ||
+                pacienteId
+              }
+              prontuarioId={prontuario.id}
+              locked={!!prontuario.locked}
+              onSigned={() => {
+                if (selectedConsulta) {
+                  // reload current chart
+                  api
+                    .get(`/prontuario/consulta/${selectedConsulta}`)
+                    .then((r) => setProntuario(r.data))
+                    .catch(() => undefined)
+                }
+              }}
+            />
             <Card>
               <CardHeader>
                 <CardTitle>Informações da Consulta</CardTitle>

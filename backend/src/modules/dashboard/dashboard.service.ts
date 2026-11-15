@@ -248,6 +248,7 @@ export class DashboardService {
     role: string,
     inicio: Date,
     fim: Date,
+    clinicaId?: string,
   ) {
     return this.prisma.consultas.groupBy({
       by: ['status'],
@@ -256,11 +257,13 @@ export class DashboardService {
           gte: inicio,
           lte: fim,
         },
-        ...(role !== 'ADMIN' && {
-          profissionais: {
-            userId: userId,
-          },
-        }),
+        ...(clinicaId && { clinicaId }),
+        ...(role !== 'ADMIN' &&
+          !clinicaId && {
+            profissionais: {
+              userId: userId,
+            },
+          }),
       },
       _count: {
         id: true,

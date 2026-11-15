@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString, MinLength, Matches } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, MinLength, Matches } from 'class-validator';
 
 export class LoginDto {
   @IsNotEmpty()
@@ -12,5 +12,9 @@ export class LoginDto {
   @IsNotEmpty()
   @MinLength(6)
   password: string;
+
+  @IsOptional()
+  @IsString()
+  mfaToken?: string;
 }
 

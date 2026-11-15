@@ -4,6 +4,7 @@ import { startGlobalLoading, stopGlobalLoading } from '@/lib/store/loading-store
 declare module 'axios' {
   export interface AxiosRequestConfig {
     skipLoading?: boolean
+    _retry?: boolean
   }
 }
 
@@ -45,14 +46,38 @@ api.interceptors.response.use(
     finishLoading(response.config)
     return response
   },
-  (error: AxiosError) => {
+  async (error: AxiosError) => {
     finishLoading(error.config)
-    if (error.response?.status === 401) {
-      if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
-        localStorage.removeItem('token')
-        localStorage.removeItem('auth-storage')
-        window.location.href = '/login'
+    const original = error.config as InternalAxiosRequestConfig | undefined
+    if (
+      error.response?.status === 401 &&
+      original &&
+      !original._retry &&
+      typeof window !== 'undefined' &&
+      !window.location.pathname.includes('/login')
+    ) {
+      const refresh = localStorage.getItem('refresh_token')
+      if (refresh) {
+        try {
+          original._retry = true
+          const res = await axios.post(`${API_URL}/auth/refresh`, {
+            refresh_token: refresh,
+          })
+          localStorage.setItem('token', res.data.access_token)
+          if (res.data.refresh_token) {
+            localStorage.setItem('refresh_token', res.data.refresh_token)
+          }
+          original.headers = original.headers || {}
+          original.headers.Authorization = `Bearer ${res.data.access_token}`
+          return api(original)
+        } catch {
+          /* fall through to logout */
+        }
       }
+      localStorage.removeItem('token')
+      localStorage.removeItem('refresh_token')
+      localStorage.removeItem('auth-storage')
+      window.location.href = '/login'
     }
     return Promise.reject(error)
   },

@@ -2,6 +2,10 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { SlotsModule } from './common/services/slots.module';
+import { AuditModule } from './modules/audit/audit.module';
+import { FeatureFlagsModule } from './modules/feature-flags/feature-flags.module';
+import { PermissionsModule } from './modules/permissions/permissions.module';
+import { SecurityModule } from './modules/security/security.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { AgendaModule } from './modules/agenda/agenda.module';
@@ -14,6 +18,10 @@ import { ConfiguracoesModule } from './modules/configuracoes/configuracoes.modul
 import { ProfissionaisModule } from './modules/profissionais/profissionais.module';
 import { PortalModule } from './modules/portal/portal.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { OnboardingModule } from './modules/onboarding/onboarding.module';
+import { ImportsModule } from './modules/imports/imports.module';
+import { MessagingModule } from './modules/messaging/messaging.module';
+import { OpsModule } from './modules/ops/ops.module';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -24,6 +32,10 @@ import { HealthController } from './health.controller';
     }),
     PrismaModule,
     SlotsModule,
+    AuditModule,
+    FeatureFlagsModule,
+    PermissionsModule,
+    SecurityModule,
     AuthModule,
     DashboardModule,
     AgendaModule,
@@ -36,9 +48,12 @@ import { HealthController } from './health.controller';
     ProfissionaisModule,
     PortalModule,
     AdminModule,
+    OnboardingModule,
+    ImportsModule,
+    MessagingModule,
+    OpsModule,
   ],
   controllers: [HealthController],
   providers: [],
 })
 export class AppModule {}
-

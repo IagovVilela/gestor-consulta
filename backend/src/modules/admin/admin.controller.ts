@@ -6,6 +6,7 @@ import {
   Post,
   Put,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { AdminService } from './admin.service';
@@ -55,7 +56,15 @@ export class AdminController {
   }
 
   @Post('clinicas/:id/impersonate')
-  impersonate(@Param('id') id: string, @CurrentUser() user?: any) {
-    return this.adminService.impersonate(id, user.id);
+  impersonate(
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @CurrentUser() user?: any,
+    @Req() req?: any,
+  ) {
+    return this.adminService.impersonate(id, user.id, reason, {
+      ip: req?.ip,
+      userAgent: req?.headers?.['user-agent'],
+    });
   }
 }

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -116,7 +117,47 @@ export default function AdminClinicaDetailPage() {
     window.location.href = '/dashboard'
   }
 
+  const [impersonateReason, setImpersonateReason] = useState('')
+  const [flags, setFlags] = useState<Array<{ code: string; name: string; enabled: boolean }>>([])
+
+  const loadFlags = async () => {
+    try {
+      const res = await api.get('/feature-flags', { params: { clinicaId: params.id } })
+      setFlags(res.data || [])
+    } catch {
+      /* ignore */
+    }
+  }
+
+  useEffect(() => {
+    if (params.id) loadFlags()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.id])
+
+  const toggleFlag = async (code: string, enabled: boolean) => {
+    try {
+      await api.put(`/feature-flags/${code}?clinicaId=${params.id}`, { enabled })
+      await loadFlags()
+      toast({ title: 'Flag atualizada', description: `${code}: ${enabled ? 'on' : 'off'}` })
+    } catch (error: any) {
+      toast({
+        title: 'Erro',
+        description: error.response?.data?.message || 'Falha ao atualizar flag',
+        variant: 'destructive',
+      })
+    }
+  }
+
   const impersonate = async () => {
+    const reason = impersonateReason.trim() || window.prompt('Motivo da impersonação (obrigatório):') || ''
+    if (reason.trim().length < 5) {
+      toast({
+        title: 'Motivo obrigatório',
+        description: 'Informe pelo menos 5 caracteres.',
+        variant: 'destructive',
+      })
+      return
+    }
     try {
       if (user && token) {
         sessionStorage.setItem(
@@ -124,7 +165,9 @@ export default function AdminClinicaDetailPage() {
           JSON.stringify({ user, token }),
         )
       }
-      const response = await api.post(`/admin/clinicas/${params.id}/impersonate`)
+      const response = await api.post(`/admin/clinicas/${params.id}/impersonate`, {
+        reason: reason.trim(),
+      })
       setAuth(response.data.user, response.data.access_token, response.data.clinica)
       window.location.href = '/dashboard'
     } catch (error: any) {
@@ -156,10 +199,18 @@ export default function AdminClinicaDetailPage() {
             {clinica.cnpj ? ` · ${formatCNPJ(clinica.cnpj)}` : ''}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={copyPortal}>Copiar link do portal</Button>
-          <Button variant="outline" onClick={openOperacao}>Abrir operação</Button>
-          <Button onClick={impersonate}>Impersonar gerente</Button>
+        <div className="flex flex-col items-end gap-2">
+          <Input
+            className="w-72"
+            placeholder="Motivo da impersonação"
+            value={impersonateReason}
+            onChange={(e) => setImpersonateReason(e.target.value)}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={copyPortal}>Copiar link do portal</Button>
+            <Button variant="outline" onClick={openOperacao}>Abrir operação</Button>
+            <Button onClick={impersonate}>Impersonar gerente</Button>
+          </div>
         </div>
       </div>
 
@@ -181,6 +232,32 @@ export default function AdminClinicaDetailPage() {
           <CardContent className="text-2xl font-bold">{clinica.metricas?.consultasMes || 0}</CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Feature flags da clínica</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {flags.length === 0 && (
+            <p className="text-sm text-muted-foreground">Carregando flags…</p>
+          )}
+          {flags.map((f) => (
+            <div key={f.code} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm">
+              <div>
+                <p className="font-medium">{f.name}</p>
+                <p className="text-xs text-muted-foreground">{f.code}</p>
+              </div>
+              <Button
+                size="sm"
+                variant={f.enabled ? 'default' : 'outline'}
+                onClick={() => toggleFlag(f.code, !f.enabled)}
+              >
+                {f.enabled ? 'Ligado' : 'Desligado'}
+              </Button>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>

@@ -21,55 +21,66 @@ import { CreateEvolucaoDto } from './dto/create-evolucao.dto';
 import { CreatePrescricaoDto } from './dto/create-prescricao.dto';
 import { CreateAnexoDto } from './dto/create-anexo.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ClinicaGuard } from '../../common/guards/clinica.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import * as crypto from 'crypto';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ClinicaGuard)
 @Controller('prontuario')
 export class ProntuarioController {
   constructor(private readonly prontuarioService: ProntuarioService) {}
 
   @Get('consulta/:consultaId')
-  async findByConsulta(@Param('consultaId') consultaId: string) {
-    return this.prontuarioService.findByConsulta(consultaId);
+  async findByConsulta(
+    @Param('consultaId') consultaId: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.prontuarioService.findByConsulta(consultaId, user);
   }
 
   @Post()
-  async create(@Body() createDto: CreateProntuarioDto) {
-    return this.prontuarioService.create(createDto);
+  async create(@Body() createDto: CreateProntuarioDto, @CurrentUser() user: any) {
+    return this.prontuarioService.create(createDto, user);
   }
 
   @Put(':id')
   async update(
     @Param('id') id: string,
     @Body() updateDto: UpdateProntuarioDto,
+    @CurrentUser() user: any,
   ) {
-    return this.prontuarioService.update(id, updateDto);
+    return this.prontuarioService.update(id, updateDto, user);
   }
 
   @Get('paciente/:pacienteId')
-  async getHistoricoCompleto(@Param('pacienteId') pacienteId: string) {
-    return this.prontuarioService.getHistoricoCompleto(pacienteId);
+  async getHistoricoCompleto(
+    @Param('pacienteId') pacienteId: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.prontuarioService.getHistoricoCompleto(pacienteId, user);
   }
 
   @Get(':id')
-  async findOne(@Param('id') id: string) {
-    return this.prontuarioService.findOne(id);
+  async findOne(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.prontuarioService.findOne(id, user);
   }
 
   @Post(':id/evolucao')
   async addEvolucao(
     @Param('id') id: string,
     @Body() createDto: CreateEvolucaoDto,
+    @CurrentUser() user: any,
   ) {
-    return this.prontuarioService.addEvolucao(id, createDto);
+    return this.prontuarioService.addEvolucao(id, createDto, user);
   }
 
   @Post(':id/prescricao')
   async addPrescricao(
     @Param('id') id: string,
     @Body() createDto: CreatePrescricaoDto,
+    @CurrentUser() user: any,
   ) {
-    return this.prontuarioService.addPrescricao(id, createDto);
+    return this.prontuarioService.addPrescricao(id, createDto, user);
   }
 
   @Post(':id/anexo')
@@ -92,14 +103,15 @@ export class ProntuarioController {
         },
       }),
       limits: {
-        fileSize: 10 * 1024 * 1024, // 10MB
+        fileSize: 10 * 1024 * 1024,
       },
     }),
   )
   async uploadAnexo(
     @Param('id') id: string,
     @UploadedFile() file: Express.Multer.File,
-    @Body('descricao') descricao?: string,
+    @Body('descricao') descricao: string | undefined,
+    @CurrentUser() user: any,
   ) {
     if (!file) {
       throw new BadRequestException('Nenhum arquivo foi enviado');
@@ -113,20 +125,16 @@ export class ProntuarioController {
       tamanho: file.size,
     };
 
-    return this.prontuarioService.addAnexo(id, createDto);
+    return this.prontuarioService.addAnexo(id, createDto, user);
   }
 
   @Get(':id/anexos')
-  async getAnexos(@Param('id') id: string) {
-    return this.prontuarioService.getAnexos(id);
+  async getAnexos(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.prontuarioService.getAnexos(id, user);
   }
 
   @Delete('anexo/:anexoId')
-  async removeAnexo(@Param('anexoId') anexoId: string) {
-    return this.prontuarioService.removeAnexo(anexoId);
+  async removeAnexo(@Param('anexoId') anexoId: string, @CurrentUser() user: any) {
+    return this.prontuarioService.removeAnexo(anexoId, user);
   }
 }
-
-
-
-

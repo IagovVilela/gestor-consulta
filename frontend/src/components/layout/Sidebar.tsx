@@ -29,11 +29,15 @@ const allMenuItems = [
   { href: '/admin', label: 'Painel do Sistema', icon: Settings, systemAdminOnly: true },
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/agenda', label: 'Agenda', icon: Calendar },
+  { href: '/mensagens', label: 'Mensagens', icon: Bell },
+  { href: '/ops', label: 'Operações', icon: BarChart3 },
   { href: '/pacientes', label: 'Pacientes', icon: Users },
   { href: '/profissionais', label: 'Profissionais', icon: User, clinicAdminOnly: true },
   { href: '/consultas', label: 'Consultas', icon: ClipboardList },
   { href: '/prontuario', label: 'Prontuário', icon: FileText },
   { href: '/relatorios', label: 'Relatórios', icon: BarChart3 },
+  { href: '/auditoria', label: 'Auditoria', icon: FileText, clinicAdminOnly: true },
+  { href: '/onboarding', label: 'Onboarding', icon: Settings, clinicAdminOnly: true },
   { href: '/configuracoes', label: 'Configurações', icon: Settings },
 ]
 

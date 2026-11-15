@@ -22,7 +22,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/components/ui/use-toast'
-import { Plus, Calendar as CalendarIcon } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import api from '@/lib/axios'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -32,6 +32,8 @@ import { ptBR } from 'date-fns/locale'
 import { formatCurrency, unformatCurrency } from '@/lib/masks'
 import { useAuthStore } from '@/lib/store/auth-store'
 import { useClinica } from '@/contexts/clinica-context'
+import { ReceptionBoard } from '@/components/agenda/ReceptionBoard'
+import { WaitlistPanel } from '@/components/agenda/WaitlistPanel'
 
 const consultaSchema = z.object({
   pacienteId: z.string().min(1, 'Paciente é obrigatório'),
@@ -43,6 +45,8 @@ const consultaSchema = z.object({
   valor: z.number().optional(),
   porConvenio: z.boolean().optional().default(false),
   nomeConvenio: z.string().optional(),
+  appointmentTypeId: z.string().optional(),
+  encaixe: z.boolean().optional().default(false),
 }).refine((data) => {
   if (data.porConvenio && !data.nomeConvenio?.trim()) {
     return false;
@@ -106,6 +110,18 @@ const getStatusColors = (status: string): { bg: string; text: string; hover: str
         text: 'text-green-800',
         hover: 'hover:bg-green-200'
       }
+    case 'CHEGOU':
+      return {
+        bg: 'bg-teal-100',
+        text: 'text-teal-800',
+        hover: 'hover:bg-teal-200'
+      }
+    case 'EM_ESPERA':
+      return {
+        bg: 'bg-amber-100',
+        text: 'text-amber-900',
+        hover: 'hover:bg-amber-200'
+      }
     case 'EM_ATENDIMENTO':
       return {
         bg: 'bg-yellow-100',
@@ -139,10 +155,17 @@ const getStatusColors = (status: string): { bg: string; text: string; hover: str
   }
 }
 
+type ViewMode = 'semana' | 'recepcao' | 'espera'
+type AppointmentType = { id: string; code: string; name: string; color?: string | null }
+
 export default function AgendaPage() {
   const [consultas, setConsultas] = useState<Consulta[]>([])
   const [pacientes, setPacientes] = useState<Paciente[]>([])
   const [profissionais, setProfissionais] = useState<Profissional[]>([])
+  const [appointmentTypes, setAppointmentTypes] = useState<AppointmentType[]>([])
+  const [waitlist, setWaitlist] = useState<any[]>([])
+  const [receptionBoard, setReceptionBoard] = useState<any>(null)
+  const [viewMode, setViewMode] = useState<ViewMode>('semana')
   const [loading, setLoading] = useState(true)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isDetailsDialogOpen, setIsDetailsDialogOpen] = useState(false)
@@ -152,7 +175,7 @@ export default function AgendaPage() {
   const [loadingHorarios, setLoadingHorarios] = useState(false)
   const { toast } = useToast()
   const { user } = useAuthStore()
-  const { selectedClinicaId, clinica } = useClinica()
+  const { selectedClinicaId } = useClinica()
 
   const {
     register,
@@ -194,54 +217,64 @@ export default function AgendaPage() {
         userRole: user?.role,
       })
 
-      const [consultasRes, pacientesRes, profissionaisRes] = await Promise.all([
-        api.get('/agenda', {
-          params: {
-            dataInicio: weekStart.toISOString(),
-            dataFim: weekEnd.toISOString(),
-            clinicaId: filterClinicaId || undefined,
-          },
-        }),
-        api.get('/pacientes', { 
-          params: { 
-            limit: 1000,
-            clinicaId: filterClinicaId || undefined,
-          } 
-        }),
-        api.get('/profissionais/ativos', {
-          params: {
-            clinicaId: filterClinicaId || undefined,
-          },
-        }),
-      ])
+      const today = format(new Date(), 'yyyy-MM-dd')
+      const [consultasRes, pacientesRes, profissionaisRes, tiposRes, waitRes, boardRes] =
+        await Promise.all([
+          api.get('/agenda', {
+            params: {
+              dataInicio: weekStart.toISOString(),
+              dataFim: weekEnd.toISOString(),
+              clinicaId: filterClinicaId || undefined,
+            },
+          }),
+          api.get('/pacientes', {
+            params: {
+              limit: 1000,
+              clinicaId: filterClinicaId || undefined,
+            },
+          }),
+          api.get('/profissionais/ativos', {
+            params: {
+              clinicaId: filterClinicaId || undefined,
+            },
+          }),
+          filterClinicaId
+            ? api.get('/agenda/tipos', { params: { clinicaId: filterClinicaId } })
+            : Promise.resolve({ data: [] }),
+          filterClinicaId
+            ? api.get('/agenda/waitlist', { params: { clinicaId: filterClinicaId } })
+            : Promise.resolve({ data: [] }),
+          filterClinicaId
+            ? api.get('/agenda/recepcao', {
+                params: { clinicaId: filterClinicaId, date: today },
+              })
+            : Promise.resolve({ data: null }),
+        ])
 
-      console.log('✅ Consultas recebidas:', consultasRes.data)
-      console.log('📊 Total de consultas:', Array.isArray(consultasRes.data) ? consultasRes.data.length : 'Não é array')
-      
-      if (Array.isArray(consultasRes.data)) {
-        consultasRes.data.forEach((c: any, index: number) => {
-          console.log(`  ${index + 1}. Consulta: ${c.paciente?.nome || 'Sem paciente'} - ${new Date(c.dataHora).toLocaleString('pt-BR')}`)
-        })
-      }
+      const mappedConsultas = Array.isArray(consultasRes.data)
+        ? consultasRes.data.map((c: any) => {
+            const profissional = c.profissionais || c.profissional
+            return {
+              ...c,
+              paciente: c.pacientes || c.paciente,
+              profissional: profissional
+                ? {
+                    ...profissional,
+                    nome: profissional.nomeCompleto || profissional.nome,
+                    especialidade:
+                      profissional.especialidades || profissional.especialidade,
+                  }
+                : null,
+            }
+          })
+        : []
 
-      // Mapear os dados para o formato esperado pelo frontend
-      const mappedConsultas = Array.isArray(consultasRes.data) ? consultasRes.data.map((c: any) => {
-        const profissional = c.profissionais || c.profissional;
-        return {
-          ...c,
-          paciente: c.pacientes || c.paciente,
-          profissional: profissional ? {
-            ...profissional,
-            nome: profissional.nomeCompleto || profissional.nome,
-            especialidade: profissional.especialidades || profissional.especialidade,
-          } : null,
-        };
-      }) : [];
-      
-      console.log('✅ Consultas mapeadas:', mappedConsultas);
-      setConsultas(mappedConsultas);
+      setConsultas(mappedConsultas)
       setPacientes(pacientesRes.data.data || [])
       setProfissionais(profissionaisRes.data)
+      setAppointmentTypes(Array.isArray(tiposRes.data) ? tiposRes.data : [])
+      setWaitlist(Array.isArray(waitRes.data) ? waitRes.data : [])
+      setReceptionBoard(boardRes.data)
     } catch (error) {
       console.error('❌ Erro ao carregar dados:', error)
       toast({
@@ -321,7 +354,7 @@ export default function AgendaPage() {
       const [hours, minutes] = data.hora.split(':').map(Number)
       const dataHoraLocal = new Date(year, month - 1, day, hours, minutes, 0, 0)
       
-      const response = await api.post('/agenda', {
+      await api.post('/agenda', {
         pacienteId: data.pacienteId,
         profissionalId: data.profissionalId,
         clinicaId: clinicaId || '',
@@ -330,23 +363,17 @@ export default function AgendaPage() {
         valor: valorFinal,
         porConvenio: data.porConvenio,
         nomeConvenio: data.porConvenio ? data.nomeConvenio : undefined,
+        appointmentTypeId: data.appointmentTypeId || undefined,
+        encaixe: data.encaixe || false,
       })
-      
-      console.log('✅ Consulta criada:', response.data)
-      console.log('📅 Data/Hora da consulta:', dataHoraLocal.toISOString())
-      console.log('🏥 Clínica ID:', clinicaId)
-      
+
       toast({
         title: 'Sucesso',
         description: 'Consulta agendada com sucesso',
       })
       setIsDialogOpen(false)
       reset()
-      // Aguardar um pouco antes de recarregar para garantir que o backend processou
-      setTimeout(() => {
-        console.log('🔄 Recarregando dados após criar consulta...')
-        loadData()
-      }, 500)
+      setTimeout(() => loadData(), 300)
     } catch (error: any) {
       toast({
         title: 'Erro',
@@ -387,38 +414,62 @@ export default function AgendaPage() {
   return (
     <MainLayout>
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-3xl font-bold">Agenda</h1>
-            <p className="text-muted-foreground">Gerencie seus agendamentos</p>
+            <p className="text-muted-foreground">
+              Agendamentos, recepção e lista de espera
+            </p>
           </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              onClick={() =>
-                setCurrentWeek(
-                  new Date(currentWeek.getTime() - 7 * 24 * 60 * 60 * 1000)
-                )
-              }
-            >
-              Anterior
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => setCurrentWeek(new Date())}
-            >
-              Hoje
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() =>
-                setCurrentWeek(
-                  new Date(currentWeek.getTime() + 7 * 24 * 60 * 60 * 1000)
-                )
-              }
-            >
-              Próxima
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex rounded-md border p-0.5">
+              {(
+                [
+                  ['semana', 'Semana'],
+                  ['recepcao', 'Recepção'],
+                  ['espera', 'Espera'],
+                ] as const
+              ).map(([mode, label]) => (
+                <Button
+                  key={mode}
+                  size="sm"
+                  variant={viewMode === mode ? 'default' : 'ghost'}
+                  onClick={() => setViewMode(mode)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            {viewMode === 'semana' && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    setCurrentWeek(
+                      new Date(currentWeek.getTime() - 7 * 24 * 60 * 60 * 1000)
+                    )
+                  }
+                >
+                  Anterior
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setCurrentWeek(new Date())}
+                >
+                  Hoje
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    setCurrentWeek(
+                      new Date(currentWeek.getTime() + 7 * 24 * 60 * 60 * 1000)
+                    )
+                  }
+                >
+                  Próxima
+                </Button>
+              </>
+            )}
             <Button
               onClick={() => {
                 const filterClinicaId =
@@ -435,6 +486,8 @@ export default function AgendaPage() {
                   valor: undefined,
                   porConvenio: false,
                   nomeConvenio: '',
+                  appointmentTypeId: '',
+                  encaixe: false,
                 })
                 setHorariosDisponiveis([])
                 setIsDialogOpen(true)
@@ -446,6 +499,20 @@ export default function AgendaPage() {
           </div>
         </div>
 
+        {viewMode === 'recepcao' && (
+          <ReceptionBoard board={receptionBoard} onRefresh={loadData} />
+        )}
+
+        {viewMode === 'espera' && (
+          <WaitlistPanel
+            entries={waitlist}
+            pacientes={pacientes}
+            profissionais={profissionais}
+            onRefresh={loadData}
+          />
+        )}
+
+        {viewMode === 'semana' && (
         <Card>
           <CardHeader>
             <CardTitle>
@@ -533,6 +600,7 @@ export default function AgendaPage() {
             )}
           </CardContent>
         </Card>
+        )}
 
         {/* Dialog de Criar Consulta */}
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
@@ -658,6 +726,44 @@ export default function AgendaPage() {
                         da clínica e do profissional).
                       </p>
                     )}
+                </div>
+                <div className="space-y-2">
+                  <Label>Tipo de agendamento</Label>
+                  <Select
+                    value={watch('appointmentTypeId') || '__none'}
+                    onValueChange={(v) =>
+                      setValue(
+                        'appointmentTypeId',
+                        v === '__none' ? undefined : v
+                      )
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Consulta padrão" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none">Padrão</SelectItem>
+                      {appointmentTypes.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2 flex items-end">
+                  <div className="flex items-center space-x-2 pb-2">
+                    <input
+                      id="encaixe"
+                      type="checkbox"
+                      checked={watch('encaixe') || false}
+                      onChange={(e) => setValue('encaixe', e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300"
+                    />
+                    <Label htmlFor="encaixe" className="cursor-pointer">
+                      Encaixe (ignora conflito de horário)
+                    </Label>
+                  </div>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="valor">Valor (R$)</Label>
@@ -812,6 +918,45 @@ export default function AgendaPage() {
                     <p className="text-sm mt-1">{selectedConsulta.observacoes}</p>
                   </div>
                 )}
+                <div className="flex flex-wrap gap-2 pt-2">
+                  {[
+                    { label: 'Confirmar', action: 'confirmar', show: ['AGENDADA'] },
+                    { label: 'Check-in', action: 'checkin', show: ['AGENDADA', 'CONFIRMADA'] },
+                    { label: 'Em espera', action: 'espera', show: ['CHEGOU', 'CONFIRMADA'] },
+                    { label: 'Iniciar', action: 'iniciar', show: ['CHEGOU', 'EM_ESPERA', 'CONFIRMADA'] },
+                    { label: 'Finalizar', action: 'finalizar', show: ['EM_ATENDIMENTO'] },
+                    { label: 'Falta', action: 'falta', show: ['AGENDADA', 'CONFIRMADA', 'CHEGOU', 'EM_ESPERA'] },
+                    { label: 'Cancelar', action: 'cancelar', show: ['AGENDADA', 'CONFIRMADA', 'CHEGOU', 'EM_ESPERA'] },
+                  ]
+                    .filter((a) => a.show.includes(selectedConsulta.status))
+                    .map((a) => (
+                      <Button
+                        key={a.action}
+                        size="sm"
+                        variant={a.action === 'cancelar' || a.action === 'falta' ? 'destructive' : 'outline'}
+                        onClick={async () => {
+                          try {
+                            await api.post(
+                              `/agenda/${selectedConsulta.id}/recepcao/${a.action}`
+                            )
+                            toast({ title: `Status: ${a.label}` })
+                            setIsDetailsDialogOpen(false)
+                            loadData()
+                          } catch (err: any) {
+                            toast({
+                              title: 'Erro',
+                              description:
+                                err.response?.data?.message ||
+                                'Não foi possível atualizar',
+                              variant: 'destructive',
+                            })
+                          }
+                        }}
+                      >
+                        {a.label}
+                      </Button>
+                    ))}
+                </div>
               </div>
             )}
             <DialogFooter>

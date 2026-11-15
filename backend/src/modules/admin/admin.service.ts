@@ -321,7 +321,18 @@ export class AdminService {
     return { slug, path: `/c/${slug}` };
   }
 
-  async impersonate(clinicaId: string, adminId: string) {
+  async impersonate(
+    clinicaId: string,
+    adminId: string,
+    reason: string,
+    meta?: { ip?: string; userAgent?: string },
+  ) {
+    if (!reason || reason.trim().length < 5) {
+      throw new BadRequestException(
+        'Informe o motivo da impersonação (mín. 5 caracteres)',
+      );
+    }
+
     const clinica = await this.prisma.clinicas.findFirst({
       where: { id: clinicaId, active: true },
       include: {
@@ -342,7 +353,9 @@ export class AdminService {
     }
 
     if (!target) {
-      throw new BadRequestException('Esta clínica não tem gerente ou médico ativo para impersonar.');
+      throw new BadRequestException(
+        'Esta clínica não tem gerente ou médico ativo para impersonar.',
+      );
     }
 
     const payload = {
@@ -355,6 +368,25 @@ export class AdminService {
 
     const token = this.jwtService.sign(payload, { expiresIn: '2h' });
 
+    await this.prisma.audit_logs.create({
+      data: {
+        id: crypto.randomUUID(),
+        clinicaId,
+        userId: adminId,
+        role: 'ADMIN',
+        action: 'admin.impersonate',
+        entity: 'users',
+        entityId: target.id,
+        summaryDiff: JSON.stringify({
+          reason: reason.trim().slice(0, 200),
+          targetUserId: target.id,
+          expiresIn: '2h',
+        }),
+        ip: meta?.ip || null,
+        userAgent: meta?.userAgent || null,
+      },
+    });
+
     const clinicaPublica = {
       id: clinica.id,
       nome: clinica.nome,
@@ -366,12 +398,15 @@ export class AdminService {
     return {
       access_token: token,
       impersonating: true,
+      impersonationExpiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      reason: reason.trim(),
       user: {
         id: target.id,
         email: target.email,
         name: target.name,
         role: target.role,
         clinicaId: target.clinicaId,
+        impersonatedBy: adminId,
       },
       clinica: clinicaPublica,
     };

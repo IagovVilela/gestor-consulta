@@ -1,34 +1,85 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CreateProntuarioDto } from './dto/create-prontuario.dto';
 import { UpdateProntuarioDto } from './dto/update-prontuario.dto';
 import { CreateEvolucaoDto } from './dto/create-evolucao.dto';
 import { CreatePrescricaoDto } from './dto/create-prescricao.dto';
 import { CreateAnexoDto } from './dto/create-anexo.dto';
+import { assertSameClinica, isSystemAdmin, AuthUser } from '../../common/tenant/tenant.util';
+import { AuditService } from '../audit/audit.service';
 import * as crypto from 'crypto';
 
 @Injectable()
 export class ProntuarioService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+  ) {}
 
-  async findByConsulta(consultaId: string) {
-    // Verificar se a consulta existe e tem status válido para prontuário
+  private async getConsultaClinicaId(consultaId: string): Promise<string> {
     const consulta = await this.prisma.consultas.findUnique({
       where: { id: consultaId },
-      select: { status: true },
+      select: { clinicaId: true, status: true },
+    });
+    if (!consulta) {
+      throw new NotFoundException('Consulta não encontrada');
+    }
+    return consulta.clinicaId;
+  }
+
+  private async assertProntuarioAccess(
+    prontuarioId: string,
+    user: AuthUser,
+  ): Promise<{ id: string; consultaId: string; clinicaId: string }> {
+    const prontuario = await this.prisma.prontuarios.findUnique({
+      where: { id: prontuarioId },
+      select: {
+        id: true,
+        consultaId: true,
+        consultas: { select: { clinicaId: true } },
+      },
+    });
+    if (!prontuario) {
+      throw new NotFoundException('Prontuário não encontrado');
+    }
+    assertSameClinica(
+      prontuario.consultas.clinicaId,
+      user.clinicaId || undefined,
+      isSystemAdmin(user),
+    );
+    return {
+      id: prontuario.id,
+      consultaId: prontuario.consultaId,
+      clinicaId: prontuario.consultas.clinicaId,
+    };
+  }
+
+  async findByConsulta(consultaId: string, user: AuthUser) {
+    const consulta = await this.prisma.consultas.findUnique({
+      where: { id: consultaId },
+      select: { status: true, clinicaId: true },
     });
 
     if (!consulta) {
       throw new NotFoundException('Consulta não encontrada');
     }
 
-    // Verificar se a consulta pode ter prontuário
-    // Apenas consultas CONFIRMADA, EM_ATENDIMENTO ou ATENDIDA podem ter prontuário
+    assertSameClinica(
+      consulta.clinicaId,
+      user.clinicaId || undefined,
+      isSystemAdmin(user),
+    );
+
     const statusValidos = ['CONFIRMADA', 'EM_ATENDIMENTO', 'ATENDIDA'];
     if (!statusValidos.includes(consulta.status)) {
       throw new BadRequestException(
         `Consulta com status "${consulta.status}" não pode ter prontuário. ` +
-        `Apenas consultas CONFIRMADA, EM_ATENDIMENTO ou ATENDIDA podem ter prontuário.`
+          `Apenas consultas CONFIRMADA, EM_ATENDIMENTO ou ATENDIDA podem ter prontuário.`,
       );
     }
 
@@ -52,6 +103,7 @@ export class ProntuarioService {
         },
         prescricoes: true,
         anexos: {
+          where: { active: true },
           orderBy: {
             createdAt: 'desc',
           },
@@ -60,7 +112,14 @@ export class ProntuarioService {
     });
   }
 
-  async create(createDto: CreateProntuarioDto) {
+  async create(createDto: CreateProntuarioDto, user: AuthUser) {
+    const clinicaId = await this.getConsultaClinicaId(createDto.consultaId);
+    assertSameClinica(
+      clinicaId,
+      user.clinicaId || undefined,
+      isSystemAdmin(user),
+    );
+
     return this.prisma.prontuarios.create({
       data: {
         id: crypto.randomUUID(),
@@ -77,27 +136,50 @@ export class ProntuarioService {
     });
   }
 
-  async update(id: string, updateDto: UpdateProntuarioDto) {
+  async update(id: string, updateDto: UpdateProntuarioDto, user: AuthUser) {
+    await this.assertProntuarioAccess(id, user);
+    const current = await this.prisma.prontuarios.findUnique({
+      where: { id },
+      select: { locked: true },
+    });
+    if (current?.locked) {
+      throw new BadRequestException(
+        'Prontuário assinado está bloqueado. Use um adendo clínico.',
+      );
+    }
     return this.prisma.prontuarios.update({
       where: { id },
       data: updateDto,
     });
   }
 
-  async getHistoricoCompleto(pacienteId: string) {
-    // Filtrar apenas consultas que podem ter prontuário:
-    // - CONFIRMADA: consulta confirmada, pode ter prontuário preparado
-    // - EM_ATENDIMENTO: consulta em andamento, deve ter prontuário
-    // - ATENDIDA: consulta finalizada, deve ter prontuário
-    // Não incluir: AGENDADA (ainda não aconteceu), CANCELADA, FALTA
-    const consultas = await this.prisma.consultas.findMany({
-      where: {
-        pacienteId,
-        status: {
-          in: ['CONFIRMADA', 'EM_ATENDIMENTO', 'ATENDIDA'],
-        },
-        archived: false, // Não mostrar consultas arquivadas
+  async getHistoricoCompleto(pacienteId: string, user: AuthUser) {
+    const paciente = await this.prisma.pacientes.findUnique({
+      where: { id: pacienteId },
+      select: { clinicaId: true },
+    });
+    if (!paciente) {
+      throw new NotFoundException('Paciente não encontrado');
+    }
+    assertSameClinica(
+      paciente.clinicaId,
+      user.clinicaId || undefined,
+      isSystemAdmin(user),
+    );
+
+    const where: any = {
+      pacienteId,
+      status: {
+        in: ['CONFIRMADA', 'EM_ATENDIMENTO', 'ATENDIDA'],
       },
+      archived: false,
+    };
+    if (!isSystemAdmin(user) && user.clinicaId) {
+      where.clinicaId = user.clinicaId;
+    }
+
+    return this.prisma.consultas.findMany({
+      where,
       include: {
         pacientes: true,
         profissionais: {
@@ -120,11 +202,14 @@ export class ProntuarioService {
         dataHora: 'desc',
       },
     });
-
-    return consultas;
   }
 
-  async addEvolucao(prontuarioId: string, createDto: CreateEvolucaoDto) {
+  async addEvolucao(
+    prontuarioId: string,
+    createDto: CreateEvolucaoDto,
+    user: AuthUser,
+  ) {
+    await this.assertProntuarioAccess(prontuarioId, user);
     return this.prisma.evolucoes.create({
       data: {
         id: crypto.randomUUID(),
@@ -135,7 +220,12 @@ export class ProntuarioService {
     });
   }
 
-  async addPrescricao(prontuarioId: string, createDto: CreatePrescricaoDto) {
+  async addPrescricao(
+    prontuarioId: string,
+    createDto: CreatePrescricaoDto,
+    user: AuthUser,
+  ) {
+    await this.assertProntuarioAccess(prontuarioId, user);
     return this.prisma.prescricoes.create({
       data: {
         id: crypto.randomUUID(),
@@ -146,7 +236,16 @@ export class ProntuarioService {
     });
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, user: AuthUser) {
+    const access = await this.assertProntuarioAccess(id, user);
+    await this.audit.write({
+      clinicaId: access.clinicaId,
+      userId: user.id,
+      role: user.role,
+      action: 'prontuario.view',
+      entity: 'prontuarios',
+      entityId: id,
+    });
     return this.prisma.prontuarios.findUnique({
       where: { id },
       include: {
@@ -167,6 +266,7 @@ export class ProntuarioService {
         },
         prescricoes: true,
         anexos: {
+          where: { active: true },
           orderBy: {
             createdAt: 'desc',
           },
@@ -175,7 +275,12 @@ export class ProntuarioService {
     });
   }
 
-  async addAnexo(prontuarioId: string, createDto: CreateAnexoDto) {
+  async addAnexo(
+    prontuarioId: string,
+    createDto: CreateAnexoDto,
+    user: AuthUser,
+  ) {
+    await this.assertProntuarioAccess(prontuarioId, user);
     return this.prisma.anexos_prontuario.create({
       data: {
         id: crypto.randomUUID(),
@@ -186,18 +291,42 @@ export class ProntuarioService {
     });
   }
 
-  async getAnexos(prontuarioId: string) {
+  async getAnexos(prontuarioId: string, user: AuthUser) {
+    await this.assertProntuarioAccess(prontuarioId, user);
     return this.prisma.anexos_prontuario.findMany({
-      where: { prontuarioId },
+      where: { prontuarioId, active: true },
       orderBy: {
         createdAt: 'desc',
       },
     });
   }
 
-  async removeAnexo(id: string) {
-    return this.prisma.anexos_prontuario.delete({
+  async removeAnexo(id: string, user: AuthUser) {
+    const anexo = await this.prisma.anexos_prontuario.findUnique({
       where: { id },
+      select: {
+        id: true,
+        prontuarioId: true,
+        prontuarios: {
+          select: {
+            consultas: { select: { clinicaId: true } },
+          },
+        },
+      },
+    });
+    if (!anexo) {
+      throw new NotFoundException('Anexo não encontrado');
+    }
+    assertSameClinica(
+      anexo.prontuarios.consultas.clinicaId,
+      user.clinicaId || undefined,
+      isSystemAdmin(user),
+    );
+
+    // Soft-delete — never hard-delete clinical records
+    return this.prisma.anexos_prontuario.update({
+      where: { id },
+      data: { active: false, updatedAt: new Date() },
     });
   }
 }

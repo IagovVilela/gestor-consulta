@@ -9,15 +9,24 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
+import { SessionService } from '../security/session.service';
+import { AuditService } from '../audit/audit.service';
 
 @Injectable()
 export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
+    private sessionService: SessionService,
+    private auditService: AuditService,
   ) {}
 
-  async login(loginDto: LoginDto) {
+  async login(
+    loginDto: LoginDto,
+    meta?: { ip?: string; userAgent?: string },
+  ) {
+    await this.sessionService.assertNotLocked(loginDto.email);
+
     const user = await this.prisma.users.findUnique({
       where: { email: loginDto.email },
       include: {
@@ -30,10 +39,16 @@ export class AuthService {
             corSecundaria: true,
           },
         },
+        user_mfa: true,
       },
     });
 
     if (!user || !user.active) {
+      await this.sessionService.recordLoginAttempt(
+        loginDto.email,
+        false,
+        meta?.ip,
+      );
       throw new UnauthorizedException('Credenciais inválidas');
     }
 
@@ -43,11 +58,33 @@ export class AuthService {
     );
 
     if (!isPasswordValid) {
+      await this.sessionService.recordLoginAttempt(
+        loginDto.email,
+        false,
+        meta?.ip,
+      );
       throw new UnauthorizedException('Credenciais inválidas');
     }
 
-    // ADMIN não deve ter clínica vinculada
-    // Usar dados da clínica já carregados apenas se não for ADMIN
+    const roleUpper = (user.role || '').toUpperCase();
+    const mfaMandatory =
+      user.mfaRequired ||
+      user.user_mfa?.enabled ||
+      roleUpper === 'ADMIN' ||
+      roleUpper === 'MEDICO';
+
+    if (user.user_mfa?.enabled || (mfaMandatory && user.user_mfa?.enabled)) {
+      await this.sessionService.verifyMfaOrThrow(user.id, loginDto.mfaToken);
+    } else if (mfaMandatory && !user.user_mfa?.enabled) {
+      // Allow login but signal MFA setup required
+    }
+
+    await this.sessionService.recordLoginAttempt(
+      loginDto.email,
+      true,
+      meta?.ip,
+    );
+
     const clinica = user.role === 'ADMIN' ? null : user.clinica;
 
     const isClinicOwner =
@@ -57,24 +94,37 @@ export class AuthService {
         select: { id: true },
       }));
 
-    const payload = {
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-      clinicaId: user.role === 'ADMIN' ? null : (user.clinicaId || null),
-      isClinicOwner,
-    };
+    const tokens = await this.sessionService.issueTokens(
+      {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        clinicaId: user.role === 'ADMIN' ? null : user.clinicaId || null,
+        isClinicOwner,
+      },
+      meta,
+    );
 
-    const token = this.jwtService.sign(payload);
+    await this.auditService.write({
+      clinicaId: user.clinicaId,
+      userId: user.id,
+      role: user.role,
+      action: 'auth.login',
+      entity: 'users',
+      entityId: user.id,
+      ip: meta?.ip,
+      userAgent: meta?.userAgent,
+    });
 
     return {
-      access_token: token,
+      ...tokens,
+      mfaSetupRequired: mfaMandatory && !user.user_mfa?.enabled,
       user: {
         id: user.id,
         email: user.email,
         name: user.name,
         role: user.role,
-        clinicaId: user.role === 'ADMIN' ? null : (user.clinicaId || null),
+        clinicaId: user.role === 'ADMIN' ? null : user.clinicaId || null,
         isClinicOwner,
       },
       clinica: clinica,

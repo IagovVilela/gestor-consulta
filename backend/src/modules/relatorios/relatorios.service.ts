@@ -5,9 +5,15 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 export class RelatoriosService {
   constructor(private prisma: PrismaService) {}
 
-  async getAtendimentos(inicio: Date, fim: Date, profissionalId?: string) {
+  async getAtendimentos(
+    inicio: Date,
+    fim: Date,
+    clinicaId: string,
+    profissionalId?: string,
+  ) {
     return this.prisma.consultas.findMany({
       where: {
+        clinicaId,
         dataHora: {
           gte: inicio,
           lte: fim,
@@ -25,9 +31,15 @@ export class RelatoriosService {
     });
   }
 
-  async getFinanceiro(inicio: Date, fim: Date, profissionalId?: string) {
+  async getFinanceiro(
+    inicio: Date,
+    fim: Date,
+    clinicaId: string,
+    profissionalId?: string,
+  ) {
     const consultas = await this.prisma.consultas.findMany({
       where: {
+        clinicaId,
         dataHora: {
           gte: inicio,
           lte: fim,
@@ -53,9 +65,15 @@ export class RelatoriosService {
     };
   }
 
-  async getPagamentos(inicio: Date, fim: Date, profissionalId?: string) {
+  async getPagamentos(
+    inicio: Date,
+    fim: Date,
+    clinicaId: string,
+    profissionalId?: string,
+  ) {
     const consultas = await this.prisma.consultas.findMany({
       where: {
+        clinicaId,
         dataHora: {
           gte: inicio,
           lte: fim,
@@ -90,9 +108,9 @@ export class RelatoriosService {
     return Array.from(mapa.values()).sort((a, b) => b.quantidade - a.quantidade);
   }
 
-  async getPacientes() {
+  async getPacientes(clinicaId: string) {
     return this.prisma.pacientes.findMany({
-      where: { active: true },
+      where: { active: true, clinicaId },
       include: {
         _count: {
           select: {
@@ -106,10 +124,11 @@ export class RelatoriosService {
     });
   }
 
-  async getPorProfissional(inicio: Date, fim: Date) {
+  async getPorProfissional(inicio: Date, fim: Date, clinicaId: string) {
     return this.prisma.consultas.groupBy({
       by: ['profissionalId'],
       where: {
+        clinicaId,
         dataHora: {
           gte: inicio,
           lte: fim,
@@ -125,5 +144,3 @@ export class RelatoriosService {
     });
   }
 }
-
-

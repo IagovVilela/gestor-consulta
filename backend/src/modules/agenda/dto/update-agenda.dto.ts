@@ -1,4 +1,13 @@
-import { IsOptional, IsDateString, IsEnum, IsString, IsNumber, IsBoolean } from 'class-validator';
+import {
+  IsOptional,
+  IsDateString,
+  IsEnum,
+  IsString,
+  IsNumber,
+  IsBoolean,
+  IsInt,
+  Min,
+} from 'class-validator';
 import { consultas_status } from '@prisma/client';
 
 export class UpdateAgendaDto {
@@ -25,6 +34,29 @@ export class UpdateAgendaDto {
   @IsOptional()
   @IsString()
   nomeConvenio?: string;
+
+  @IsOptional()
+  @IsString()
+  appointmentTypeId?: string;
+
+  @IsOptional()
+  @IsString()
+  resourceId?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  durationMin?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  encaixe?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  teleconsulta?: boolean;
+
+  @IsOptional()
+  @IsString()
+  sessionPackageId?: string;
 }
-
-

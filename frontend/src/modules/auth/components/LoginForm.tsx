@@ -50,7 +50,8 @@ export function LoginForm() {
       const response = await api.post('/auth/login', data)
       console.log('Resposta recebida:', response.status, response.data)
 
-      const { access_token, user, clinica } = response.data
+      const { access_token, refresh_token, user, clinica, mfaSetupRequired } =
+        response.data
 
       if (!access_token) {
         throw new Error('Token não recebido do servidor')
@@ -60,23 +61,16 @@ export function LoginForm() {
         throw new Error('Dados do usuário não recebidos')
       }
 
-      console.log('Dados recebidos:', { 
-        user: user.email, 
-        role: user.role, 
-        hasToken: !!access_token,
-        clinica: clinica?.nome 
-      })
-
-      // Salvar token no localStorage
-      localStorage.setItem('token', access_token)
-      console.log('Token salvo no localStorage')
-
       // ADMIN não deve ter clínica vinculada
       const isUserAdmin = user.role?.toUpperCase() === 'ADMIN'
       const clinicaToSave = isUserAdmin ? null : (clinica || null)
       
       // Salvar autenticação no Zustand (sem clínica se for ADMIN)
-      setAuth(user, access_token, clinicaToSave)
+      setAuth(user, access_token, clinicaToSave, refresh_token || null)
+
+      if (mfaSetupRequired) {
+        console.warn('MFA setup recommended for this role')
+      }
       console.log('Estado salvo no Zustand', { isAdmin: isUserAdmin, hasClinica: !!clinicaToSave })
 
       // Aguardar um pouco para garantir persistência

@@ -26,6 +26,7 @@ interface ClinicaPublica {
   endereco?: string | null
   logoUrl?: string | null
   corPrimaria?: string | null
+  otpEnabled?: boolean
   profissionais: Profissional[]
 }
 
@@ -92,6 +93,11 @@ export default function PortalPacientePage() {
 
   const [acessoCpf, setAcessoCpf] = useState('')
   const [acessoNascimento, setAcessoNascimento] = useState('')
+  const [otpPendente, setOtpPendente] = useState(false)
+  const [otpCode, setOtpCode] = useState('')
+  const [otpHint, setOtpHint] = useState<string | null>(null)
+  const [preForm, setPreForm] = useState({ queixa: '', alergias: '', medicamentos: '' })
+  const [npsScore, setNpsScore] = useState('')
   const [pacienteNome, setPacienteNome] = useState('')
   const [consultas, setConsultas] = useState<ConsultaPublica[] | null>(null)
   const [erroAcesso, setErroAcesso] = useState<string | null>(null)
@@ -191,14 +197,88 @@ export default function PortalPacientePage() {
         cpf: onlyDigits(acessoCpf),
         dataNascimento: acessoNascimento,
       })
+      if (response.data.requiresOtp) {
+        setOtpPendente(true)
+        setOtpHint(
+          response.data.debugCode
+            ? `Código de teste: ${response.data.debugCode}`
+            : response.data.message || 'Enviamos um código de verificação.'
+        )
+        setEditando(null)
+        return
+      }
       sessionStorage.setItem(tokenKey(slug), response.data.token)
       setPacienteNome(response.data.paciente.nome)
       setConsultas(response.data.consultas || [])
+      setOtpPendente(false)
       setEditando(null)
     } catch (error) {
       setErroAcesso(portalErrorMessage(error, 'Não foi possível localizar os agendamentos.'))
     } finally {
       setEnviando(false)
+    }
+  }
+
+  async function verificarOtp(event: FormEvent) {
+    event.preventDefault()
+    setErroAcesso(null)
+    setEnviando(true)
+    try {
+      const response = await portalApi.post(`/portal/${slug}/verificar-otp`, {
+        cpf: onlyDigits(acessoCpf),
+        code: otpCode,
+      })
+      sessionStorage.setItem(tokenKey(slug), response.data.token)
+      setPacienteNome(response.data.paciente.nome)
+      setConsultas(response.data.consultas || [])
+      setOtpPendente(false)
+      setOtpCode('')
+      setOtpHint(null)
+    } catch (error) {
+      setErroAcesso(portalErrorMessage(error, 'Código inválido ou expirado.'))
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  async function enviarPreConsulta() {
+    try {
+      await portalApi.post(
+        `/portal/${slug}/forms`,
+        {
+          templateCode: 'PRE_CONSULTA',
+          answers: preForm,
+        },
+        { headers: authHeader() }
+      )
+      await portalApi.post(
+        `/portal/${slug}/consentimentos`,
+        { type: 'LGPD_TRATAMENTO', granted: true },
+        { headers: authHeader() }
+      )
+      setErroAcesso(null)
+      alert('Pré-consulta enviada.')
+    } catch (error) {
+      setErroAcesso(portalErrorMessage(error, 'Não foi possível enviar o formulário.'))
+    }
+  }
+
+  async function enviarNps() {
+    const score = Number(npsScore)
+    if (Number.isNaN(score) || score < 0 || score > 10) {
+      setErroAcesso('Informe uma nota de 0 a 10.')
+      return
+    }
+    try {
+      await portalApi.post(
+        `/portal/${slug}/nps`,
+        { score },
+        { headers: authHeader() }
+      )
+      setNpsScore('')
+      alert('Obrigado pela avaliação!')
+    } catch (error) {
+      setErroAcesso(portalErrorMessage(error, 'Não foi possível enviar o NPS.'))
     }
   }
 
@@ -394,7 +474,7 @@ export default function PortalPacientePage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {consultas === null ? (
+              {consultas === null && !otpPendente ? (
                 <form className="space-y-4" onSubmit={acessar}>
                   <div className="space-y-2">
                     <Label>CPF</Label>
@@ -410,16 +490,91 @@ export default function PortalPacientePage() {
                     <Label>Data de nascimento</Label>
                     <Input type="date" value={acessoNascimento} onChange={(event) => setAcessoNascimento(event.target.value)} required />
                   </div>
+                  {clinica.otpEnabled && (
+                    <p className="text-xs text-muted-foreground">
+                      Esta clínica exige verificação em duas etapas (código).
+                    </p>
+                  )}
                   {erroAcesso && <p className="text-sm text-destructive">{erroAcesso}</p>}
                   <Button type="submit" disabled={enviando} style={cor ? { backgroundColor: cor } : undefined}>
                     {enviando ? 'Buscando...' : 'Entrar'}
                   </Button>
                 </form>
+              ) : consultas === null && otpPendente ? (
+                <form className="space-y-4" onSubmit={verificarOtp}>
+                  <p className="text-sm text-muted-foreground">
+                    {otpHint || 'Digite o código enviado.'}
+                  </p>
+                  <div className="space-y-2">
+                    <Label>Código (6 dígitos)</Label>
+                    <Input
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      required
+                    />
+                  </div>
+                  {erroAcesso && <p className="text-sm text-destructive">{erroAcesso}</p>}
+                  <div className="flex gap-2">
+                    <Button type="submit" disabled={enviando || otpCode.length !== 6}>
+                      Verificar
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setOtpPendente(false)
+                        setOtpCode('')
+                        setOtpHint(null)
+                      }}
+                    >
+                      Voltar
+                    </Button>
+                  </div>
+                </form>
               ) : (
                 <div className="space-y-4">
                   {erroAcesso && <p className="text-sm text-destructive">{erroAcesso}</p>}
-                  {consultas.length === 0 && <p className="text-sm text-muted-foreground">Você ainda não tem agendamentos nesta clínica.</p>}
-                  {consultas.map((consulta) => (
+                  <div className="rounded-lg border p-3 space-y-2">
+                    <p className="text-sm font-medium">Pré-consulta</p>
+                    <Input
+                      placeholder="Queixa principal"
+                      value={preForm.queixa}
+                      onChange={(e) => setPreForm({ ...preForm, queixa: e.target.value })}
+                    />
+                    <Input
+                      placeholder="Alergias"
+                      value={preForm.alergias}
+                      onChange={(e) => setPreForm({ ...preForm, alergias: e.target.value })}
+                    />
+                    <Input
+                      placeholder="Medicamentos em uso"
+                      value={preForm.medicamentos}
+                      onChange={(e) => setPreForm({ ...preForm, medicamentos: e.target.value })}
+                    />
+                    <Button type="button" size="sm" variant="outline" onClick={enviarPreConsulta}>
+                      Enviar pré-consulta
+                    </Button>
+                  </div>
+                  <div className="rounded-lg border p-3 space-y-2">
+                    <p className="text-sm font-medium">Como foi seu atendimento? (0–10)</p>
+                    <div className="flex gap-2">
+                      <Input
+                        type="number"
+                        min={0}
+                        max={10}
+                        value={npsScore}
+                        onChange={(e) => setNpsScore(e.target.value)}
+                        className="w-24"
+                      />
+                      <Button type="button" size="sm" variant="outline" onClick={enviarNps}>
+                        Enviar NPS
+                      </Button>
+                    </div>
+                  </div>
+                  {consultas!.length === 0 && <p className="text-sm text-muted-foreground">Você ainda não tem agendamentos nesta clínica.</p>}
+                  {consultas!.map((consulta) => (
                     <div key={consulta.id} className="rounded-lg border p-4 space-y-3">
                       <div>
                         <p className="font-medium">{formatConsulta(consulta.dataHora)}</p>
