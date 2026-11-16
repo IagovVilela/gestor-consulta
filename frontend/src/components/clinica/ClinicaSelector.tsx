@@ -54,12 +54,18 @@ export function ClinicaSelector() {
     }
   }, [user, isAuthenticated, loadClinicas])
 
-  // Se não há clínica selecionada, definir "all" como padrão para ADMIN
+  // ADMIN: se só existe 1 clínica, seleciona ela; senão mantém "all" até escolher
   useEffect(() => {
-    if (user?.role === 'ADMIN' && !selectedClinicaId) {
+    if (user?.role !== 'ADMIN') return
+    if (selectedClinicaId && selectedClinicaId !== 'all') return
+    if (clinicas.length === 1) {
+      setSelectedClinicaId(clinicas[0].id)
+      return
+    }
+    if (!selectedClinicaId) {
       setSelectedClinicaId('all')
     }
-  }, [selectedClinicaId, user?.role, setSelectedClinicaId])
+  }, [selectedClinicaId, user?.role, clinicas, setSelectedClinicaId])
 
   if (user?.role !== 'ADMIN') {
     return null

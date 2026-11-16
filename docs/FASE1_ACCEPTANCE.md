@@ -13,11 +13,18 @@
 - Exportação iCal básica
 - UI: visão Semana / Recepção / Lista de espera + ações no detalhe
 
-## Fora deste corte (próximas iterações)
+## Painel TV (entregue)
+
+- Rota pública `/tv/[slug]` + API `GET /portal/:slug/tv`
+- Auto-refresh 8s, nomes abreviados (sem CPF/telefone)
+- Destaque “Chamando agora” + filas Em espera / Próximos
+- Atalho **Painel TV** na Agenda
+
+## Ainda fora deste corte
 
 - Drag-and-drop completo na grade
 - Sync Google Calendar OAuth
-- Painel TV em tempo real (WebSocket)
+- WebSocket (hoje é polling)
 - Visão mês multi-profissional lado a lado
 
 ## Critérios de aceite

@@ -216,10 +216,7 @@ export class ConfiguracoesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   async getClinicas(@CurrentUser() user?: any) {
-    console.log('📋 CONTROLLER - getClinicas chamado');
-    console.log('📋 User:', user?.email, 'Role:', user?.role);
     const clinicas = await this.configuracoesService.getClinicas();
-    console.log(`✅ CONTROLLER - getClinicas retornando ${clinicas.length} clínica(s)`);
     return clinicas;
   }
 

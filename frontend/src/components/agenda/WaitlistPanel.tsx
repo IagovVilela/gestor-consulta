@@ -28,11 +28,13 @@ export function WaitlistPanel({
   entries,
   pacientes,
   profissionais,
+  clinicaId,
   onRefresh,
 }: {
   entries: Entry[]
   pacientes: { id: string; nome: string }[]
   profissionais: { id: string; nomeCompleto: string }[]
+  clinicaId?: string
   onRefresh: () => void
 }) {
   const { toast } = useToast()
@@ -49,13 +51,25 @@ export function WaitlistPanel({
       })
       return
     }
+    if (!clinicaId) {
+      toast({
+        title: 'Selecione uma clínica',
+        description: 'Escolha a clínica no seletor do topo para continuar.',
+        variant: 'destructive',
+      })
+      return
+    }
     try {
       setSaving(true)
-      await api.post('/agenda/waitlist', {
-        pacienteId,
-        profissionalId: profissionalId || undefined,
-        notes: notes || undefined,
-      })
+      await api.post(
+        '/agenda/waitlist',
+        {
+          pacienteId,
+          profissionalId: profissionalId || undefined,
+          notes: notes || undefined,
+        },
+        { params: { clinicaId } },
+      )
       setPacienteId('')
       setProfissionalId('')
       setNotes('')
@@ -73,7 +87,14 @@ export function WaitlistPanel({
   }
 
   const remove = async (id: string) => {
-    await api.delete(`/agenda/waitlist/${id}`)
+    if (!clinicaId) {
+      toast({
+        title: 'Selecione uma clínica',
+        variant: 'destructive',
+      })
+      return
+    }
+    await api.delete(`/agenda/waitlist/${id}`, { params: { clinicaId } })
     onRefresh()
   }
 

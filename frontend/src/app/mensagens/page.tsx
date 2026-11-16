@@ -17,6 +17,7 @@ import { useToast } from '@/components/ui/use-toast'
 import api from '@/lib/axios'
 import { useAuthStore } from '@/lib/store/auth-store'
 import { useClinica } from '@/contexts/clinica-context'
+import { resolveScopedClinicaId } from '@/lib/clinica-scope'
 
 type Template = {
   id: string
@@ -42,10 +43,11 @@ export default function MensagensPage() {
   const { toast } = useToast()
   const { user } = useAuthStore()
   const { selectedClinicaId } = useClinica()
-  const clinicaId =
-    user?.role === 'ADMIN'
-      ? selectedClinicaId || user?.clinicaId
-      : user?.clinicaId
+  const clinicaId = resolveScopedClinicaId({
+    role: user?.role,
+    selectedClinicaId,
+    userClinicaId: user?.clinicaId,
+  })
 
   const [templates, setTemplates] = useState<Template[]>([])
   const [outbox, setOutbox] = useState<OutboxItem[]>([])

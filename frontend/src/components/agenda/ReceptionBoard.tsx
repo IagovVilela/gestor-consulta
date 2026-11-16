@@ -101,13 +101,17 @@ function Col({
 
 export function ReceptionBoard({
   board,
+  clinicaId,
   onRefresh,
 }: {
   board: Board | null
+  clinicaId?: string
   onRefresh: () => void
 }) {
   const handleAction = async (id: string, action: string) => {
-    await api.post(`/agenda/${id}/recepcao/${action}`)
+    await api.post(`/agenda/${id}/recepcao/${action}`, null, {
+      params: { clinicaId: clinicaId || undefined },
+    })
     onRefresh()
   }
 

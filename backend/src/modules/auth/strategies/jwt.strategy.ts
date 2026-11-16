@@ -25,9 +25,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Usuário não encontrado ou inativo');
     }
 
+    // Prefer claim already signed into the token — avoids an extra DB hit per request
     const isClinicOwner =
-      user.role !== 'ADMIN' &&
-      !!(await this.authService.isClinicOwner(user.id));
+      user.role === 'ADMIN'
+        ? false
+        : typeof payload.isClinicOwner === 'boolean'
+          ? payload.isClinicOwner
+          : await this.authService.isClinicOwner(user.id);
 
     return {
       id: user.id,

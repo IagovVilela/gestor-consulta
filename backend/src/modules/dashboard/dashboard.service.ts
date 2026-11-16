@@ -6,12 +6,6 @@ export class DashboardService {
   constructor(private prisma: PrismaService) {}
 
   async getMetrics(userId: string, role: string, clinicaId?: string) {
-    console.log('📊 DashboardService.getMetrics - Parâmetros:', {
-      userId,
-      role,
-      clinicaId,
-    });
-
     const hoje = new Date();
     hoje.setHours(0, 0, 0, 0);
     const amanha = new Date(hoje);
@@ -29,7 +23,6 @@ export class DashboardService {
       // Se especificou clinicaId, filtrar por ele
       if (clinicaId) {
         where.clinicaId = clinicaId;
-        console.log('📊 DashboardService.getMetrics - Filtrando por clinicaId:', clinicaId);
       } else if (role !== 'ADMIN') {
         // Se não é ADMIN e não especificou clinicaId
         if (role === 'MEDICO') {
@@ -42,7 +35,6 @@ export class DashboardService {
           
           if (profissional?.clinicaId) {
             where.clinicaId = profissional.clinicaId;
-            console.log('📊 DashboardService.getMetrics - MEDICO: Filtrando por clinicaId do profissional:', profissional.clinicaId);
           } else {
             // Fallback: buscar clinicaId do usuário
             const user = await this.prisma.users.findUnique({
@@ -51,9 +43,6 @@ export class DashboardService {
             });
             if (user?.clinicaId) {
               where.clinicaId = user.clinicaId;
-              console.log('📊 DashboardService.getMetrics - MEDICO: Filtrando por clinicaId do usuário:', user.clinicaId);
-            } else {
-              console.error('❌ DashboardService.getMetrics - MEDICO sem clinicaId!');
             }
           }
         } else if (role === 'SECRETARIA') {

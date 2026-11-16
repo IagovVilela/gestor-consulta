@@ -3,11 +3,14 @@ import {
   Controller,
   Get,
   Headers,
+  MessageEvent,
   Param,
   Post,
   Put,
   Query,
+  Sse,
 } from '@nestjs/common';
+import { Observable, interval, switchMap, startWith } from 'rxjs';
 import { PortalService } from './portal.service';
 import { AgendarDto } from './dto/agendar.dto';
 import { AcessarDto } from './dto/acessar.dto';
@@ -20,6 +23,23 @@ import { NpsDto } from './dto/nps.dto';
 @Controller('portal')
 export class PortalController {
   constructor(private readonly portalService: PortalService) {}
+
+  @Get(':slug/tv')
+  tvPanel(@Param('slug') slug: string) {
+    return this.portalService.tvPanel(slug);
+  }
+
+  /** Server-Sent Events — painel TV em tempo quase real */
+  @Sse(':slug/tv/stream')
+  tvStream(@Param('slug') slug: string): Observable<MessageEvent> {
+    return interval(5000).pipe(
+      startWith(0),
+      switchMap(async () => {
+        const data = await this.portalService.tvPanel(slug);
+        return { data } as MessageEvent;
+      }),
+    );
+  }
 
   @Get(':slug/horarios')
   horarios(

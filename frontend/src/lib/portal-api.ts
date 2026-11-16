@@ -1,6 +1,12 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { startGlobalLoading, stopGlobalLoading } from '@/lib/store/loading-store'
 
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    skipLoading?: boolean
+  }
+}
+
 const portalApi = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || '/api',
   headers: {

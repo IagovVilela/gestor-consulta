@@ -4,6 +4,7 @@ import './globals.css'
 import { Toaster } from '@/components/ui/toaster'
 import { ClinicaProvider } from '@/contexts/clinica-context'
 import { GlobalLoadingBar } from '@/components/loading/GlobalLoadingBar'
+import { SentryInit } from '@/components/SentryInit'
 
 const inter = Inter({ subsets: ['latin'] })
 
@@ -25,6 +26,7 @@ export default function RootLayout({
     <html lang="pt-BR">
       <body className={inter.className}>
         <ClinicaProvider>
+          <SentryInit />
           <GlobalLoadingBar />
           {children}
           <Toaster />

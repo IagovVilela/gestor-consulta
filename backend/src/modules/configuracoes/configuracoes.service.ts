@@ -274,7 +274,6 @@ export class ConfiguracoesService {
   }
 
   async getClinicas() {
-    console.log('🔍 SERVICE - getClinicas iniciado');
     const clinicas = await this.prisma.clinicas.findMany({
       where: { active: true },
       orderBy: { nome: 'asc' },
@@ -284,8 +283,6 @@ export class ConfiguracoesService {
         clinica.slug = await this.ensureClinicSlug(clinica.id);
       }
     }
-    console.log(`✅ SERVICE - getClinicas retornou ${clinicas.length} clínica(s)`);
-    console.log('Clínicas encontradas:', clinicas.map(c => ({ id: c.id, nome: c.nome, active: c.active })));
     return clinicas;
   }
 

@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
@@ -16,97 +15,107 @@ import api from '@/lib/axios'
 
 const loginSchema = z.object({
   email: z.string().min(1, 'Email é obrigatório').refine(
-    (val) => {
-      // Validação mais flexível: aceita formato simples como iago@iago
-      return val.includes('@') && val.length > 3
-    },
+    (val) => val.includes('@') && val.length > 3,
     { message: 'Email inválido' }
   ),
   password: z.string().min(6, 'Senha deve ter no mínimo 6 caracteres'),
+  mfaToken: z.string().optional(),
 })
 
 type LoginFormData = z.infer<typeof loginSchema>
 
 export function LoginForm() {
-  const router = useRouter()
   const { setAuth } = useAuthStore()
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [mfaStep, setMfaStep] = useState(false)
+  const [setupHint, setSetupHint] = useState(false)
 
   const {
     register,
     handleSubmit,
+    getValues,
     formState: { errors },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
   })
+
+  const finishLogin = async (responseData: any) => {
+    const { access_token, refresh_token, user, clinica, mfaSetupRequired } =
+      responseData
+
+    if (!access_token) {
+      throw new Error('Token não recebido do servidor')
+    }
+    if (!user) {
+      throw new Error('Dados do usuário não recebidos')
+    }
+
+    const isUserAdmin = user.role?.toUpperCase() === 'ADMIN'
+    const clinicaToSave = isUserAdmin ? null : clinica || null
+    setAuth(user, access_token, clinicaToSave, refresh_token || null)
+
+    if (mfaSetupRequired) {
+      setSetupHint(true)
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const savedToken = localStorage.getItem('token')
+    if (!savedToken) {
+      throw new Error('Falha ao salvar autenticação')
+    }
+
+    if (mfaSetupRequired) {
+      window.location.replace('/seguranca')
+      return
+    }
+
+    const role = (user.role || 'SECRETARIA').toUpperCase()
+    const redirectUrl =
+      role === 'ADMIN' ? '/admin' : role === 'MEDICO' ? '/dashboard' : '/agenda'
+    window.location.replace(redirectUrl)
+  }
 
   const onSubmit = async (data: LoginFormData) => {
     setIsLoading(true)
     setError(null)
 
     try {
-      console.log('Enviando login...', data.email)
-      const response = await api.post('/auth/login', data)
-      console.log('Resposta recebida:', response.status, response.data)
-
-      const { access_token, refresh_token, user, clinica, mfaSetupRequired } =
-        response.data
-
-      if (!access_token) {
-        throw new Error('Token não recebido do servidor')
+      const payload: Record<string, string> = {
+        email: data.email,
+        password: data.password,
+      }
+      if (data.mfaToken?.trim()) {
+        payload.mfaToken = data.mfaToken.trim()
       }
 
-      if (!user) {
-        throw new Error('Dados do usuário não recebidos')
+      const response = await api.post('/auth/login', payload)
+      const body = response.data
+
+      if (body?.mfaChallenge || body?.mfaRequired) {
+        setMfaStep(true)
+        setIsLoading(false)
+        return
       }
 
-      // ADMIN não deve ter clínica vinculada
-      const isUserAdmin = user.role?.toUpperCase() === 'ADMIN'
-      const clinicaToSave = isUserAdmin ? null : (clinica || null)
-      
-      // Salvar autenticação no Zustand (sem clínica se for ADMIN)
-      setAuth(user, access_token, clinicaToSave, refresh_token || null)
-
-      if (mfaSetupRequired) {
-        console.warn('MFA setup recommended for this role')
-      }
-      console.log('Estado salvo no Zustand', { isAdmin: isUserAdmin, hasClinica: !!clinicaToSave })
-
-      // Aguardar um pouco para garantir persistência
-      await new Promise(resolve => setTimeout(resolve, 500))
-
-      // Verificar se foi salvo
-      const savedToken = localStorage.getItem('token')
-      console.log('Token verificado:', savedToken ? 'SIM' : 'NAO')
-
-      if (!savedToken) {
-        throw new Error('Falha ao salvar autenticação')
-      }
-
-      // Determinar URL de redirecionamento
-      const role = (user.role || 'SECRETARIA').toUpperCase()
-      const redirectUrl =
-        role === 'ADMIN' ? '/admin' : role === 'MEDICO' ? '/dashboard' : '/agenda'
-      
-      console.log('Redirecionando para:', redirectUrl, 'com role:', role)
-      
-      // Forçar redirecionamento usando window.location
-      // Isso força um reload completo da página
-      window.location.replace(redirectUrl)
-      
+      await finishLogin(body)
     } catch (err: any) {
-      console.error('Erro completo no login:', err)
-      console.error('Erro response:', err.response)
-      console.error('Erro message:', err.message)
-      
-      const errorMessage = 
-        err.response?.data?.message || 
+      const msg =
+        err.response?.data?.message ||
         err.response?.data?.error ||
-        err.message || 
+        err.message ||
         'Erro ao fazer login. Verifique suas credenciais.'
-      
-      setError(errorMessage)
+
+      if (
+        typeof msg === 'string' &&
+        msg.toLowerCase().includes('mfa') &&
+        !mfaStep
+      ) {
+        setMfaStep(true)
+        setError(null)
+      } else {
+        setError(Array.isArray(msg) ? msg[0] : msg)
+      }
       setIsLoading(false)
     }
   }
@@ -118,9 +127,13 @@ export function LoginForm() {
           <ProductLogo variant="full" priority className="h-[4.5rem]" />
         </div>
         <div className="space-y-1.5 text-center">
-          <CardTitle>Entrar no {PRODUCT.name}</CardTitle>
+          <CardTitle>
+            {mfaStep ? 'Verificação em duas etapas' : `Entrar no ${PRODUCT.name}`}
+          </CardTitle>
           <CardDescription>
-            Entre com suas credenciais para acessar o sistema
+            {mfaStep
+              ? 'Digite o código do autenticador ou um backup code'
+              : 'Entre com suas credenciais para acessar o sistema'}
           </CardDescription>
         </div>
       </CardHeader>
@@ -131,41 +144,84 @@ export function LoginForm() {
               {error}
             </div>
           )}
+          {setupHint && (
+            <div className="p-3 text-sm bg-amber-50 text-amber-900 rounded-md">
+              Configure o MFA em Segurança após o login.
+            </div>
+          )}
 
-          <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email"
-              type="email"
-              placeholder="seu@email.com"
-              {...register('email')}
-            />
-            {errors.email && (
-              <p className="text-sm text-destructive">{errors.email.message}</p>
-            )}
-          </div>
+          {!mfaStep && (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="email">Email</Label>
+                <Input
+                  id="email"
+                  type="email"
+                  placeholder="seu@email.com"
+                  {...register('email')}
+                />
+                {errors.email && (
+                  <p className="text-sm text-destructive">{errors.email.message}</p>
+                )}
+              </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="password">Senha</Label>
-            <Input
-              id="password"
-              type="password"
-              placeholder="••••••••"
-              {...register('password')}
-            />
-            {errors.password && (
-              <p className="text-sm text-destructive">
-                {errors.password.message}
+              <div className="space-y-2">
+                <Label htmlFor="password">Senha</Label>
+                <Input
+                  id="password"
+                  type="password"
+                  placeholder="••••••••"
+                  {...register('password')}
+                />
+                {errors.password && (
+                  <p className="text-sm text-destructive">
+                    {errors.password.message}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+
+          {mfaStep && (
+            <>
+              <input type="hidden" {...register('email')} />
+              <input type="hidden" {...register('password')} />
+              <p className="text-sm text-muted-foreground">
+                Conta: <strong>{getValues('email')}</strong>
               </p>
-            )}
-          </div>
+              <div className="space-y-2">
+                <Label htmlFor="mfaToken">Código MFA</Label>
+                <Input
+                  id="mfaToken"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="000000"
+                  {...register('mfaToken')}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full"
+                onClick={() => {
+                  setMfaStep(false)
+                  setError(null)
+                }}
+              >
+                Voltar
+              </Button>
+            </>
+          )}
 
           <Button type="submit" className="w-full" disabled={isLoading}>
-            {isLoading ? 'Entrando...' : 'Entrar'}
+            {isLoading
+              ? 'Entrando...'
+              : mfaStep
+                ? 'Verificar e entrar'
+                : 'Entrar'}
           </Button>
         </form>
       </CardContent>
     </Card>
   )
 }
-

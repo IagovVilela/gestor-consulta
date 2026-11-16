@@ -65,6 +65,84 @@ export class PortalService {
     };
   }
 
+  /**
+   * Painel TV da recepção — público por slug, sem PII sensível.
+   * Exibe apenas nome abreviado do paciente e profissional.
+   */
+  async tvPanel(slug: string) {
+    const clinica = await this.findClinica(slug);
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date();
+    end.setHours(23, 59, 59, 999);
+
+    const consultas = await this.prisma.consultas.findMany({
+      where: {
+        clinicaId: clinica.id,
+        archived: false,
+        dataHora: { gte: start, lte: end },
+        status: {
+          in: ['CHEGOU', 'EM_ESPERA', 'EM_ATENDIMENTO', 'CONFIRMADA'],
+        },
+      },
+      include: {
+        pacientes: { select: { nome: true } },
+        profissionais: { select: { nomeCompleto: true } },
+        resource: { select: { name: true } },
+        appointment_type: { select: { name: true, color: true } },
+      },
+      orderBy: [{ status: 'asc' }, { dataHora: 'asc' }],
+    });
+
+    const toItem = (c: (typeof consultas)[number]) => ({
+      id: c.id,
+      paciente: this.abbreviateName(c.pacientes?.nome || 'Paciente'),
+      profissional: c.profissionais?.nomeCompleto || '—',
+      sala: c.resource?.name || null,
+      tipo: c.appointment_type?.name || 'Consulta',
+      cor: c.appointment_type?.color || null,
+      horario: c.dataHora.toISOString(),
+      status: c.status,
+    });
+
+    const emAtendimento = consultas
+      .filter((c) => c.status === 'EM_ATENDIMENTO')
+      .map(toItem);
+    const emEspera = consultas
+      .filter((c) => c.status === 'EM_ESPERA' || c.status === 'CHEGOU')
+      .map(toItem);
+    const proximos = consultas
+      .filter((c) => c.status === 'CONFIRMADA')
+      .slice(0, 8)
+      .map(toItem);
+
+    // “Chamada” atual: primeiro em atendimento; senão o primeiro da espera
+    const chamada = emAtendimento[0] || null;
+
+    return {
+      clinica: {
+        nome: clinica.nome,
+        logoUrl: clinica.logoUrl,
+        corPrimaria: clinica.corPrimaria || '#0F766E',
+        corSecundaria: clinica.corSecundaria || '#134E4A',
+      },
+      serverTime: new Date().toISOString(),
+      chamada,
+      emAtendimento,
+      emEspera,
+      proximos,
+    };
+  }
+
+  private abbreviateName(fullName: string): string {
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'Paciente';
+    if (parts.length === 1) return parts[0];
+    const first = parts[0];
+    const lastInitial = parts[parts.length - 1].charAt(0).toUpperCase();
+    return `${first} ${lastInitial}.`;
+  }
+
   async horarios(slug: string, profissionalId: string, data: string, ignoreConsultaId?: string) {
     const clinica = await this.findClinica(slug);
     await this.findProfissional(clinica.id, profissionalId);

@@ -31,8 +31,11 @@ import {
 } from 'recharts'
 import { Download, Calendar } from 'lucide-react'
 import api from '@/lib/axios'
-import { format, subDays, startOfMonth, endOfMonth } from 'date-fns'
+import { format, startOfMonth, endOfMonth } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
+import { useAuthStore } from '@/lib/store/auth-store'
+import { useClinica } from '@/contexts/clinica-context'
+import { resolveScopedClinicaId } from '@/lib/clinica-scope'
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82CA9D']
 
@@ -59,13 +62,37 @@ export default function RelatoriosPage() {
   const [pagamentos, setPagamentos] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
   const { toast } = useToast()
+  const { user } = useAuthStore()
+  const { selectedClinicaId } = useClinica()
+
+  const resolveClinicaId = () =>
+    resolveScopedClinicaId({
+      role: user?.role,
+      selectedClinicaId,
+      userClinicaId: user?.clinicaId,
+    })
 
   const loadRelatorios = async () => {
     try {
       setLoading(true)
+      const clinicaId = resolveClinicaId()
+      if (!clinicaId) {
+        toast({
+          title: 'Selecione uma clínica',
+          description: 'Escolha a clínica no seletor do topo para ver os relatórios.',
+        })
+        setAtendimentos([])
+        setFinanceiro(null)
+        setPacientes([])
+        setPorProfissional([])
+        setPagamentos([])
+        return
+      }
+
       const params: any = {
         inicio: new Date(dataInicio).toISOString(),
         fim: new Date(dataFim + 'T23:59:59').toISOString(),
+        clinicaId,
       }
       if (profissionalId !== 'all') {
         params.profissionalId = profissionalId
@@ -80,11 +107,12 @@ export default function RelatoriosPage() {
       ] = await Promise.all([
         api.get('/relatorios/atendimentos', { params }),
         api.get('/relatorios/financeiro', { params }),
-        api.get('/relatorios/pacientes'),
+        api.get('/relatorios/pacientes', { params: { clinicaId } }),
         api.get('/relatorios/profissional', {
           params: {
             inicio: params.inicio,
             fim: params.fim,
+            clinicaId,
           },
         }),
         api.get('/relatorios/pagamentos', { params }),
@@ -109,7 +137,7 @@ export default function RelatoriosPage() {
 
   useEffect(() => {
     loadRelatorios()
-  }, [dataInicio, dataFim, profissionalId])
+  }, [dataInicio, dataFim, profissionalId, selectedClinicaId, user?.clinicaId, user?.role])
 
   const atendimentosPorDia = atendimentos.reduce((acc: any, item: any) => {
     const date = format(new Date(item.dataHora), 'dd/MM')

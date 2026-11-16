@@ -67,16 +67,35 @@ export class AuthService {
     }
 
     const roleUpper = (user.role || '').toUpperCase();
+    let flagMfa = false;
+    if (user.clinicaId) {
+      const flag = await this.prisma.feature_flags.findUnique({
+        where: { code: 'mfa_required' },
+        include: {
+          clinica_flags: {
+            where: { clinicaId: user.clinicaId, enabled: true },
+            take: 1,
+          },
+        },
+      });
+      flagMfa = (flag?.clinica_flags.length || 0) > 0;
+    }
     const mfaMandatory =
       user.mfaRequired ||
       user.user_mfa?.enabled ||
+      flagMfa ||
       roleUpper === 'ADMIN' ||
       roleUpper === 'MEDICO';
 
-    if (user.user_mfa?.enabled || (mfaMandatory && user.user_mfa?.enabled)) {
+    if (user.user_mfa?.enabled) {
+      if (!loginDto.mfaToken) {
+        return {
+          mfaRequired: true,
+          mfaChallenge: true,
+          email: user.email,
+        };
+      }
       await this.sessionService.verifyMfaOrThrow(user.id, loginDto.mfaToken);
-    } else if (mfaMandatory && !user.user_mfa?.enabled) {
-      // Allow login but signal MFA setup required
     }
 
     await this.sessionService.recordLoginAttempt(
@@ -352,9 +371,18 @@ export class AuthService {
     return !!owned;
   }
 
+  private userCache = new Map<
+    string,
+    { user: any; expiresAt: number }
+  >();
+  private static readonly USER_CACHE_TTL_MS = 30_000;
+
   async validateUser(userId: string) {
-    console.log('🔍 AuthService.validateUser - Buscando usuário:', userId);
-    
+    const cached = this.userCache.get(userId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.user;
+    }
+
     const user = await this.prisma.users.findUnique({
       where: { id: userId },
       select: {
@@ -367,40 +395,13 @@ export class AuthService {
       },
     });
 
-    if (!user) {
-      console.error('❌ AuthService.validateUser - Usuário não encontrado:', userId);
-      
-      // Buscar todos os usuários para debug
-      const allUsers = await this.prisma.users.findMany({
-        select: {
-          id: true,
-          email: true,
-          role: true,
-          active: true,
-        },
-        take: 10,
-      });
-      console.error('📋 Usuários no banco (primeiros 10):', allUsers);
-      
+    if (!user || !user.active) {
+      this.userCache.delete(userId);
       return null;
     }
-    
-    if (!user.active) {
-      console.error('❌ AuthService.validateUser - Usuário inativo:', userId);
-      return null;
-    }
-    
-    console.log('✅ AuthService.validateUser - Usuário válido:', {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      active: user.active,
-      clinicaId: user.clinicaId,
-    });
-    
-    // Se for ADMIN, garantir que não tem clínica vinculada
+
+    // ADMIN never carries a clinic scope
     if (user.role === 'ADMIN' && user.clinicaId !== null) {
-      console.warn('⚠️  AuthService.validateUser - ADMIN com clínica vinculada! Corrigindo...');
       await this.prisma.users.update({
         where: { id: user.id },
         data: { clinicaId: null },
@@ -408,7 +409,18 @@ export class AuthService {
       user.clinicaId = null;
     }
 
+    this.userCache.set(userId, {
+      user,
+      expiresAt: Date.now() + AuthService.USER_CACHE_TTL_MS,
+    });
+
     return user;
+  }
+
+  /** Drop cache after role/clinic mutations */
+  invalidateUserCache(userId?: string) {
+    if (userId) this.userCache.delete(userId);
+    else this.userCache.clear();
   }
 }
 

@@ -51,6 +51,31 @@ export class OpsController {
     return this.ops.listMetrics(user, clinicaId);
   }
 
+  @Get('bi')
+  bi(
+    @Query('clinicaId') clinicaId?: string,
+    @Query('days') days?: string,
+    @CurrentUser() user?: any,
+  ) {
+    return this.ops.biSummary(user, clinicaId, days ? Number(days) : 30);
+  }
+
+  @Post('crm/campaigns')
+  crmCampaign(
+    @Body()
+    body: {
+      name: string;
+      segmentId?: string;
+      channel?: string;
+      body?: string;
+      subject?: string;
+    },
+    @Query('clinicaId') clinicaId?: string,
+    @CurrentUser() user?: any,
+  ) {
+    return this.ops.runCrmCampaign(user, body, clinicaId);
+  }
+
   @Get('segments')
   segments(
     @Query('clinicaId') clinicaId?: string,

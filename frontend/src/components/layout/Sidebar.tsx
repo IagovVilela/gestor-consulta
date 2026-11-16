@@ -14,6 +14,8 @@ import {
   Settings,
   LogOut,
   User,
+  Shield,
+  Building2,
 } from 'lucide-react'
 import { useAuthStore } from '@/lib/store/auth-store'
 import { useClinica } from '@/contexts/clinica-context'
@@ -31,6 +33,7 @@ const allMenuItems = [
   { href: '/agenda', label: 'Agenda', icon: Calendar },
   { href: '/mensagens', label: 'Mensagens', icon: Bell },
   { href: '/ops', label: 'Operações', icon: BarChart3 },
+  { href: '/tiss', label: 'TISS', icon: Building2, clinicAdminOnly: true },
   { href: '/pacientes', label: 'Pacientes', icon: Users },
   { href: '/profissionais', label: 'Profissionais', icon: User, clinicAdminOnly: true },
   { href: '/consultas', label: 'Consultas', icon: ClipboardList },
@@ -38,6 +41,7 @@ const allMenuItems = [
   { href: '/relatorios', label: 'Relatórios', icon: BarChart3 },
   { href: '/auditoria', label: 'Auditoria', icon: FileText, clinicAdminOnly: true },
   { href: '/onboarding', label: 'Onboarding', icon: Settings, clinicAdminOnly: true },
+  { href: '/seguranca', label: 'Segurança', icon: Shield },
   { href: '/configuracoes', label: 'Configurações', icon: Settings },
 ]
 

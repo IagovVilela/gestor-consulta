@@ -19,26 +19,30 @@ export const DEFAULT_FLAGS = [
 
 @Injectable()
 export class FeatureFlagsService {
+  private defaultsReady = false;
+
   constructor(private prisma: PrismaService) {}
 
   async ensureDefaults() {
+    if (this.defaultsReady) return;
     const now = new Date();
-    for (const flag of DEFAULT_FLAGS) {
-      const existing = await this.prisma.feature_flags.findUnique({
-        where: { code: flag.code },
+    const existing = await this.prisma.feature_flags.findMany({
+      select: { code: true },
+    });
+    const have = new Set(existing.map((f) => f.code));
+    const missing = DEFAULT_FLAGS.filter((f) => !have.has(f.code));
+    if (missing.length) {
+      await this.prisma.feature_flags.createMany({
+        data: missing.map((flag) => ({
+          id: crypto.randomUUID(),
+          code: flag.code,
+          name: flag.name,
+          description: flag.description,
+          updatedAt: now,
+        })),
       });
-      if (!existing) {
-        await this.prisma.feature_flags.create({
-          data: {
-            id: crypto.randomUUID(),
-            code: flag.code,
-            name: flag.name,
-            description: flag.description,
-            updatedAt: now,
-          },
-        });
-      }
     }
+    this.defaultsReady = true;
   }
 
   async listCatalog() {

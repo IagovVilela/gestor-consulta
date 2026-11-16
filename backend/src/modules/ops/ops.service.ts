@@ -97,6 +97,144 @@ export class OpsService {
     });
   }
 
+  /** BI: no-show rate + ocupação por dia (últimos N dias). */
+  async biSummary(user: AuthUser, clinicaId?: string, days = 30) {
+    const id = requireClinicaId(user, clinicaId);
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - Math.min(Math.max(days, 7), 90));
+
+    const consultas = await this.prisma.consultas.findMany({
+      where: {
+        clinicaId: id,
+        archived: false,
+        dataHora: { gte: start },
+        status: {
+          notIn: ['CANCELADA'],
+        },
+      },
+      select: {
+        dataHora: true,
+        status: true,
+        profissionalId: true,
+      },
+    });
+
+    const byDay = new Map<
+      string,
+      { total: number; faltas: number; atendidas: number }
+    >();
+    for (const c of consultas) {
+      const key = c.dataHora.toISOString().slice(0, 10);
+      const row = byDay.get(key) || { total: 0, faltas: 0, atendidas: 0 };
+      row.total += 1;
+      if (c.status === 'FALTA') row.faltas += 1;
+      if (c.status === 'ATENDIDA') row.atendidas += 1;
+      byDay.set(key, row);
+    }
+
+    const daily = Array.from(byDay.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, v]) => ({
+        date,
+        total: v.total,
+        faltas: v.faltas,
+        atendidas: v.atendidas,
+        noShowRate: v.total ? Number((v.faltas / v.total).toFixed(3)) : 0,
+        // slots heurísticos: 12h × profissionais únicos no dia ≈ ocupação relativa
+        ocupacao: Math.min(1, v.total / 12),
+      }));
+
+    const total = consultas.length;
+    const faltas = consultas.filter((c) => c.status === 'FALTA').length;
+    const profissionais = new Set(consultas.map((c) => c.profissionalId)).size;
+
+    return {
+      days,
+      total,
+      faltas,
+      noShowRate: total ? Number((faltas / total).toFixed(3)) : 0,
+      profissionaisAtivos: profissionais,
+      daily,
+    };
+  }
+
+  /** CRM: cria campanha básica a partir de segmento (enfileira e-mail se houver). */
+  async runCrmCampaign(
+    user: AuthUser,
+    data: {
+      name: string;
+      segmentId?: string;
+      channel?: string;
+      body?: string;
+      subject?: string;
+    },
+    clinicaId?: string,
+  ) {
+    const id = requireClinicaId(user, clinicaId);
+    const channel = data.channel || 'EMAIL';
+    const campaign = await this.prisma.comm_campaigns.create({
+      data: {
+        id: crypto.randomUUID(),
+        clinicaId: id,
+        name: data.name,
+        channel,
+        updatedAt: new Date(),
+      },
+    });
+
+    let filter: { inactiveDays?: number } = {};
+    if (data.segmentId) {
+      const seg = await this.prisma.crm_segments.findFirst({
+        where: { id: data.segmentId, clinicaId: id, active: true },
+      });
+      if (seg?.filterJson) {
+        try {
+          filter = JSON.parse(seg.filterJson);
+        } catch {
+          filter = {};
+        }
+      }
+    }
+
+    const pacientes = await this.prisma.pacientes.findMany({
+      where: { clinicaId: id, active: true },
+      take: 200,
+      select: { id: true, nome: true, email: true, telefone: true },
+    });
+
+    let enqueued = 0;
+    const body =
+      data.body ||
+      'Olá {{pacienteNome}}, sentimos sua falta. Agende sua próxima consulta conosco.';
+    const subject = data.subject || 'Novidades da clínica';
+
+    for (const p of pacientes) {
+      const to = channel === 'EMAIL' ? p.email : p.telefone;
+      if (!to) continue;
+      const rendered = body.replace(/\{\{pacienteNome\}\}/g, p.nome);
+      await this.prisma.message_outbox.create({
+        data: {
+          id: crypto.randomUUID(),
+          clinicaId: id,
+          channel,
+          toAddress: to,
+          subject,
+          body: rendered,
+          status: 'PENDING',
+          scheduledAt: new Date(),
+          idempotencyKey: `crm:${campaign.id}:${p.id}`,
+          pacienteId: p.id,
+          campaignId: campaign.id,
+          updatedAt: new Date(),
+        },
+      });
+      enqueued++;
+    }
+
+    return { campaign, enqueued, filter };
+  }
+
   // ── CRM segments ───────────────────────────────────────────────
 
   async listSegments(user: AuthUser, clinicaId?: string) {

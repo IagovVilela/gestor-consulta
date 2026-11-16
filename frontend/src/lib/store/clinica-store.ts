@@ -5,6 +5,7 @@ import api from '@/lib/axios'
 interface Clinica {
   id: string
   nome: string
+  slug?: string | null
   logoUrl?: string | null
   corPrimaria?: string | null
   corSecundaria?: string | null

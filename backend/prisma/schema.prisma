@@ -105,6 +105,10 @@ model clinicas {
   internal_tasks    internal_tasks[]
   api_keys          api_keys[]
   webhook_endpoints webhook_endpoints[]
+  tiss_operadoras   tiss_operadoras[]
+  tiss_planos       tiss_planos_convenio[]
+  tiss_guias        tiss_guias[]
+  tiss_lotes        tiss_lotes[]
 
   @@index([ownerId])
   @@index([planoId])
@@ -1321,4 +1325,95 @@ enum consultas_forma_pagamento {
   TRANSFERENCIA
   CONVENIO
   NAO_INFORMADO
+}
+
+/// Fase 5 — TISS (isolado; feature flag `tiss`; sem acoplar a formaPagamento)
+model tiss_operadoras {
+  id        String   @id
+  clinicaId String
+  codigoAns String?
+  nome      String
+  cnpj      String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+  clinicas  clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  planos    tiss_planos_convenio[]
+  guias     tiss_guias[]
+
+  @@index([clinicaId, active])
+  @@unique([clinicaId, nome])
+}
+
+model tiss_planos_convenio {
+  id           String   @id
+  clinicaId    String
+  operadoraId  String
+  nome         String
+  codigoPlano  String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime
+  clinicas     clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  operadora    tiss_operadoras @relation(fields: [operadoraId], references: [id], onDelete: Cascade)
+  guias        tiss_guias[]
+
+  @@index([clinicaId, operadoraId])
+  @@unique([clinicaId, operadoraId, nome])
+}
+
+model tiss_lotes {
+  id          String   @id
+  clinicaId   String
+  numeroLote  String
+  status      String   @default("ABERTO") // ABERTO | ENVIADO | PROCESSADO | GLOSADO
+  enviadoEm   DateTime?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime
+  clinicas    clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  guias       tiss_guias[]
+
+  @@unique([clinicaId, numeroLote])
+  @@index([clinicaId, status])
+}
+
+model tiss_guias {
+  id            String   @id
+  clinicaId     String
+  operadoraId   String
+  planoId       String?
+  loteId        String?
+  consultaId    String?
+  pacienteId    String?
+  numeroGuia    String
+  tipoGuia      String   @default("CONSULTA") // CONSULTA | SP_SADT | INTERNACAO
+  status        String   @default("RASCUNHO") // RASCUNHO | PRONTA | NO_LOTE | ENVIADA | GLOSADA | PAGA
+  valorInformado Float?
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime
+  clinicas      clinicas @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  operadora     tiss_operadoras @relation(fields: [operadoraId], references: [id])
+  plano         tiss_planos_convenio? @relation(fields: [planoId], references: [id])
+  lote          tiss_lotes? @relation(fields: [loteId], references: [id])
+  glosas        tiss_glosas[]
+
+  @@unique([clinicaId, numeroGuia])
+  @@index([clinicaId, status])
+  @@index([loteId])
+  @@index([consultaId])
+}
+
+model tiss_glosas {
+  id        String   @id
+  guiaId    String
+  codigo    String?
+  motivo    String   @db.Text
+  valor     Float?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  guia      tiss_guias @relation(fields: [guiaId], references: [id], onDelete: Cascade)
+
+  @@index([guiaId])
 }

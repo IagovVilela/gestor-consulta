@@ -22,6 +22,7 @@ import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { ImportsModule } from './modules/imports/imports.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { OpsModule } from './modules/ops/ops.module';
+import { TissModule } from './modules/tiss/tiss.module';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -52,6 +53,7 @@ import { HealthController } from './health.controller';
     ImportsModule,
     MessagingModule,
     OpsModule,
+    TissModule,
   ],
   controllers: [HealthController],
   providers: [],

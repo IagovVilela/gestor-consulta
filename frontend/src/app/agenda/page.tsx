@@ -22,16 +22,29 @@ import {
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/components/ui/use-toast'
-import { Plus } from 'lucide-react'
+import { Plus, Monitor } from 'lucide-react'
+import Link from 'next/link'
 import api from '@/lib/axios'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
-import { format, startOfWeek, endOfWeek, eachDayOfInterval, isSameDay } from 'date-fns'
+import {
+  format,
+  startOfWeek,
+  endOfWeek,
+  startOfMonth,
+  endOfMonth,
+  eachDayOfInterval,
+  isSameDay,
+  isSameMonth,
+  addMonths,
+  subMonths,
+} from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { formatCurrency, unformatCurrency } from '@/lib/masks'
 import { useAuthStore } from '@/lib/store/auth-store'
 import { useClinica } from '@/contexts/clinica-context'
+import { resolveScopedClinicaId } from '@/lib/clinica-scope'
 import { ReceptionBoard } from '@/components/agenda/ReceptionBoard'
 import { WaitlistPanel } from '@/components/agenda/WaitlistPanel'
 
@@ -155,7 +168,7 @@ const getStatusColors = (status: string): { bg: string; text: string; hover: str
   }
 }
 
-type ViewMode = 'semana' | 'recepcao' | 'espera'
+type ViewMode = 'semana' | 'mes' | 'recepcao' | 'espera'
 type AppointmentType = { id: string; code: string; name: string; color?: string | null }
 
 export default function AgendaPage() {
@@ -171,11 +184,25 @@ export default function AgendaPage() {
   const [isDetailsDialogOpen, setIsDetailsDialogOpen] = useState(false)
   const [selectedConsulta, setSelectedConsulta] = useState<Consulta | null>(null)
   const [currentWeek, setCurrentWeek] = useState(new Date())
+  const [currentMonth, setCurrentMonth] = useState(new Date())
   const [horariosDisponiveis, setHorariosDisponiveis] = useState<string[]>([])
   const [loadingHorarios, setLoadingHorarios] = useState(false)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
   const { toast } = useToast()
   const { user } = useAuthStore()
-  const { selectedClinicaId } = useClinica()
+  const { selectedClinicaId, clinica, clinicas, setSelectedClinicaId } =
+    useClinica()
+
+  const scopedClinicaId = resolveScopedClinicaId({
+    role: user?.role,
+    selectedClinicaId,
+    userClinicaId: user?.clinicaId,
+  })
+
+  const tvSlug =
+    clinica?.slug ||
+    clinicas.find((c) => c.id === scopedClinicaId)?.slug ||
+    'clinica-portal-teste-174075'
 
   const {
     register,
@@ -187,9 +214,7 @@ export default function AgendaPage() {
   } = useForm<ConsultaFormData>({
     resolver: zodResolver(consultaSchema),
     defaultValues: {
-      clinicaId: user?.role === 'ADMIN' 
-        ? (selectedClinicaId || user?.clinicaId || '') 
-        : (user?.clinicaId || ''),
+      clinicaId: scopedClinicaId || user?.clinicaId || '',
       data: '',
       hora: '',
     },
@@ -201,55 +226,98 @@ export default function AgendaPage() {
   const weekStart = startOfWeek(currentWeek, { locale: ptBR })
   const weekEnd = endOfWeek(currentWeek, { locale: ptBR })
   const weekDays = eachDayOfInterval({ start: weekStart, end: weekEnd })
+  const monthStart = startOfMonth(currentMonth)
+  const monthEnd = endOfMonth(currentMonth)
+  const monthGridStart = startOfWeek(monthStart, { locale: ptBR })
+  const monthGridEnd = endOfWeek(monthEnd, { locale: ptBR })
+  const monthDays = eachDayOfInterval({
+    start: monthGridStart,
+    end: monthGridEnd,
+  })
 
   const loadData = async () => {
     try {
       setLoading(true)
-      // Determinar clinicaId para filtrar (ADMIN pode selecionar, outros usam a própria)
-      const filterClinicaId = user?.role === 'ADMIN' 
-        ? (selectedClinicaId || user?.clinicaId) 
-        : user?.clinicaId
+      const filterClinicaId = scopedClinicaId
 
-      console.log('📅 loadData - Carregando consultas:', {
-        weekStart: weekStart.toISOString(),
-        weekEnd: weekEnd.toISOString(),
-        filterClinicaId,
-        userRole: user?.role,
-      })
+      if (
+        (user?.role || '').toUpperCase() === 'ADMIN' &&
+        !filterClinicaId &&
+        (viewMode === 'recepcao' ||
+          viewMode === 'espera' ||
+          viewMode === 'semana' ||
+          viewMode === 'mes')
+      ) {
+        // Agenda scoped ops need a concrete clinic (not "Todas")
+        setConsultas([])
+        setPacientes([])
+        setProfissionais([])
+        setWaitlist([])
+        setReceptionBoard(null)
+        setLoading(false)
+        return
+      }
 
       const today = format(new Date(), 'yyyy-MM-dd')
-      const [consultasRes, pacientesRes, profissionaisRes, tiposRes, waitRes, boardRes] =
-        await Promise.all([
-          api.get('/agenda', {
-            params: {
-              dataInicio: weekStart.toISOString(),
-              dataFim: weekEnd.toISOString(),
-              clinicaId: filterClinicaId || undefined,
-            },
-          }),
-          api.get('/pacientes', {
-            params: {
-              limit: 1000,
-              clinicaId: filterClinicaId || undefined,
-            },
-          }),
-          api.get('/profissionais/ativos', {
-            params: {
-              clinicaId: filterClinicaId || undefined,
-            },
-          }),
-          filterClinicaId
-            ? api.get('/agenda/tipos', { params: { clinicaId: filterClinicaId } })
-            : Promise.resolve({ data: [] }),
-          filterClinicaId
-            ? api.get('/agenda/waitlist', { params: { clinicaId: filterClinicaId } })
-            : Promise.resolve({ data: [] }),
-          filterClinicaId
-            ? api.get('/agenda/recepcao', {
-                params: { clinicaId: filterClinicaId, date: today },
-              })
-            : Promise.resolve({ data: null }),
-        ])
+      const rangeStart =
+        viewMode === 'mes' ? monthGridStart : weekStart
+      const rangeEnd = viewMode === 'mes' ? monthGridEnd : weekEnd
+      const coreRequests: Promise<any>[] = [
+        api.get('/agenda', {
+          params: {
+            dataInicio: rangeStart.toISOString(),
+            dataFim: rangeEnd.toISOString(),
+            clinicaId: filterClinicaId || undefined,
+          },
+        }),
+        api.get('/pacientes', {
+          params: {
+            limit: 200,
+            clinicaId: filterClinicaId || undefined,
+          },
+        }),
+        api.get('/profissionais/ativos', {
+          params: {
+            clinicaId: filterClinicaId || undefined,
+          },
+        }),
+      ]
+
+      // Tipos só quando for abrir formulário / grade; waitlist e recepção sob demanda
+      if ((viewMode === 'semana' || viewMode === 'mes') && filterClinicaId) {
+        coreRequests.push(
+          api.get('/agenda/tipos', { params: { clinicaId: filterClinicaId } })
+        )
+      } else {
+        coreRequests.push(Promise.resolve({ data: appointmentTypes }))
+      }
+
+      if (viewMode === 'espera' && filterClinicaId) {
+        coreRequests.push(
+          api.get('/agenda/waitlist', { params: { clinicaId: filterClinicaId } })
+        )
+      } else {
+        coreRequests.push(Promise.resolve({ data: waitlist }))
+      }
+
+      if (viewMode === 'recepcao' && filterClinicaId) {
+        coreRequests.push(
+          api.get('/agenda/recepcao', {
+            params: { clinicaId: filterClinicaId, date: today },
+          })
+        )
+      } else {
+        coreRequests.push(Promise.resolve({ data: receptionBoard }))
+      }
+
+      const [
+        consultasRes,
+        pacientesRes,
+        profissionaisRes,
+        tiposRes,
+        waitRes,
+        boardRes,
+      ] = await Promise.all(coreRequests)
 
       const mappedConsultas = Array.isArray(consultasRes.data)
         ? consultasRes.data.map((c: any) => {
@@ -275,11 +343,13 @@ export default function AgendaPage() {
       setAppointmentTypes(Array.isArray(tiposRes.data) ? tiposRes.data : [])
       setWaitlist(Array.isArray(waitRes.data) ? waitRes.data : [])
       setReceptionBoard(boardRes.data)
-    } catch (error) {
+    } catch (error: any) {
       console.error('❌ Erro ao carregar dados:', error)
       toast({
         title: 'Erro',
-        description: 'Não foi possível carregar os dados',
+        description:
+          error?.response?.data?.message ||
+          'Não foi possível carregar os dados',
         variant: 'destructive',
       })
     } finally {
@@ -287,16 +357,20 @@ export default function AgendaPage() {
     }
   }
 
+  // ADMIN na Agenda: se estiver em "Todas", seleciona a 1ª clínica automaticamente
+  useEffect(() => {
+    if ((user?.role || '').toUpperCase() !== 'ADMIN') return
+    if (scopedClinicaId) return
+    if (clinicas.length === 0) return
+    setSelectedClinicaId(clinicas[0].id)
+  }, [user?.role, scopedClinicaId, clinicas, setSelectedClinicaId])
+
   useEffect(() => {
     loadData()
-    // Atualizar clinicaId no formulário quando mudar
-    const filterClinicaId = user?.role === 'ADMIN' 
-      ? (selectedClinicaId || user?.clinicaId) 
-      : user?.clinicaId
-    if (filterClinicaId) {
-      setValue('clinicaId', filterClinicaId)
+    if (scopedClinicaId) {
+      setValue('clinicaId', scopedClinicaId)
     }
-  }, [currentWeek, selectedClinicaId, user?.clinicaId, setValue])
+  }, [currentWeek, currentMonth, scopedClinicaId, viewMode, setValue])
 
   useEffect(() => {
     const loadHorarios = async () => {
@@ -306,15 +380,11 @@ export default function AgendaPage() {
       }
       try {
         setLoadingHorarios(true)
-        const filterClinicaId =
-          user?.role === 'ADMIN'
-            ? selectedClinicaId || user?.clinicaId
-            : user?.clinicaId
         const response = await api.get('/agenda/horarios', {
           params: {
             profissionalId: profissionalIdWatch,
             data: dataWatch,
-            clinicaId: filterClinicaId || undefined,
+            clinicaId: scopedClinicaId || undefined,
           },
         })
         const horarios = Array.isArray(response.data?.horarios)
@@ -337,16 +407,22 @@ export default function AgendaPage() {
   }, [
     profissionalIdWatch,
     dataWatch,
-    selectedClinicaId,
-    user?.clinicaId,
-    user?.role,
+    scopedClinicaId,
     setValue,
   ])
 
   const onSubmit = async (data: ConsultaFormData) => {
     try {
       // Garantir que clinicaId está definido
-      const clinicaId = data.clinicaId || (user?.role !== 'ADMIN' ? user?.clinicaId : undefined)
+      const clinicaId = data.clinicaId || scopedClinicaId
+      if (!clinicaId) {
+        toast({
+          title: 'Selecione uma clínica',
+          description: 'Escolha a clínica no seletor do topo para continuar.',
+          variant: 'destructive',
+        })
+        return
+      }
       
       // Se for por convênio, valor deve ser 0
       const valorFinal = data.porConvenio ? 0 : data.valor
@@ -387,11 +463,46 @@ export default function AgendaPage() {
     return consultas.filter((c) => isSameDay(new Date(c.dataHora), day))
   }
 
+  const reagendarConsulta = async (consultaId: string, day: Date, hour: number) => {
+    const filterClinicaId = scopedClinicaId
+    if (!filterClinicaId && (user?.role || '').toUpperCase() === 'ADMIN') {
+      toast({
+        title: 'Selecione uma clínica',
+        description: 'Escolha a clínica no seletor do topo para reagendar.',
+        variant: 'destructive',
+      })
+      return
+    }
+    const existing = consultas.find((c) => c.id === consultaId)
+    const minutes = existing ? new Date(existing.dataHora).getMinutes() : 0
+    const nova = new Date(
+      day.getFullYear(),
+      day.getMonth(),
+      day.getDate(),
+      hour,
+      minutes,
+      0,
+      0,
+    )
+    try {
+      await api.put(
+        `/agenda/${consultaId}/reagendar`,
+        { dataHora: nova.toISOString() },
+        { params: { clinicaId: filterClinicaId || undefined } },
+      )
+      toast({ title: 'Reagendada', description: format(nova, "dd/MM HH:mm") })
+      loadData()
+    } catch (error: any) {
+      toast({
+        title: 'Erro ao reagendar',
+        description: error.response?.data?.message || 'Falha no reagendamento',
+        variant: 'destructive',
+      })
+    }
+  }
+
   const handleNewConsulta = (day: Date, hour: number) => {
-    const filterClinicaId =
-      user?.role === 'ADMIN'
-        ? selectedClinicaId || user?.clinicaId || ''
-        : user?.clinicaId || ''
+    const filterClinicaId = scopedClinicaId || user?.clinicaId || ''
     const dataStr = format(day, 'yyyy-MM-dd')
     const horaStr = `${String(hour).padStart(2, '0')}:00`
     reset({
@@ -426,6 +537,7 @@ export default function AgendaPage() {
               {(
                 [
                   ['semana', 'Semana'],
+                  ['mes', 'Mês'],
                   ['recepcao', 'Recepção'],
                   ['espera', 'Espera'],
                 ] as const
@@ -470,12 +582,48 @@ export default function AgendaPage() {
                 </Button>
               </>
             )}
+            {viewMode === 'mes' && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
+                >
+                  Anterior
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setCurrentMonth(new Date())}
+                >
+                  Hoje
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
+                >
+                  Próximo
+                </Button>
+              </>
+            )}
+            {tvSlug && (
+              <Button variant="outline" asChild>
+                <Link href={`/tv/${tvSlug}`} target="_blank" rel="noreferrer">
+                  <Monitor className="mr-2 h-4 w-4" />
+                  Painel TV
+                </Link>
+              </Button>
+            )}
             <Button
               onClick={() => {
-                const filterClinicaId =
-                  user?.role === 'ADMIN'
-                    ? selectedClinicaId || user?.clinicaId || ''
-                    : user?.clinicaId || ''
+                const filterClinicaId = scopedClinicaId || user?.clinicaId || ''
+                if (!filterClinicaId) {
+                  toast({
+                    title: 'Selecione uma clínica',
+                    description:
+                      'Escolha a clínica no seletor do topo para agendar.',
+                    variant: 'destructive',
+                  })
+                  return
+                }
                 reset({
                   pacienteId: '',
                   profissionalId: '',
@@ -499,8 +647,18 @@ export default function AgendaPage() {
           </div>
         </div>
 
+        {(user?.role || '').toUpperCase() === 'ADMIN' && !scopedClinicaId && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            Selecione uma clínica no topo (não use “Todas”) para operar a agenda.
+          </div>
+        )}
+
         {viewMode === 'recepcao' && (
-          <ReceptionBoard board={receptionBoard} onRefresh={loadData} />
+          <ReceptionBoard
+            board={receptionBoard}
+            clinicaId={scopedClinicaId}
+            onRefresh={loadData}
+          />
         )}
 
         {viewMode === 'espera' && (
@@ -508,6 +666,7 @@ export default function AgendaPage() {
             entries={waitlist}
             pacientes={pacientes}
             profissionais={profissionais}
+            clinicaId={scopedClinicaId}
             onRefresh={loadData}
           />
         )}
@@ -556,7 +715,21 @@ export default function AgendaPage() {
                         return (
                           <div
                             key={`${day.toISOString()}-${hour}`}
-                            className="p-1 min-h-[60px] border-r"
+                            className={`p-1 min-h-[60px] border-r ${
+                              draggingId ? 'bg-muted/30' : ''
+                            }`}
+                            onDragOver={(e) => {
+                              e.preventDefault()
+                              e.dataTransfer.dropEffect = 'move'
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault()
+                              const id =
+                                e.dataTransfer.getData('text/consulta-id') ||
+                                draggingId
+                              setDraggingId(null)
+                              if (id) void reagendarConsulta(id, day, hour)
+                            }}
                           >
                             {dayConsultas.length > 0 ? (
                               <div className="space-y-1">
@@ -565,8 +738,18 @@ export default function AgendaPage() {
                                   return (
                                     <div
                                       key={consulta.id}
-                                      className={`${statusColors.bg} ${statusColors.text} text-xs p-1 rounded cursor-pointer ${statusColors.hover}`}
-                                      title={`${consulta.paciente?.nome || 'N/A'} - ${consulta.profissional?.nomeCompleto || consulta.profissional?.nome || 'N/A'} - Status: ${consulta.status || 'AGENDADA'}`}
+                                      draggable
+                                      onDragStart={(e) => {
+                                        setDraggingId(consulta.id)
+                                        e.dataTransfer.setData(
+                                          'text/consulta-id',
+                                          consulta.id,
+                                        )
+                                        e.dataTransfer.effectAllowed = 'move'
+                                      }}
+                                      onDragEnd={() => setDraggingId(null)}
+                                      className={`${statusColors.bg} ${statusColors.text} text-xs p-1 rounded cursor-grab active:cursor-grabbing ${statusColors.hover}`}
+                                      title={`${consulta.paciente?.nome || 'N/A'} - ${consulta.profissional?.nomeCompleto || consulta.profissional?.nome || 'N/A'} - Status: ${consulta.status || 'AGENDADA'} (arraste para reagendar)`}
                                       onClick={() => {
                                         setSelectedConsulta(consulta);
                                         setIsDetailsDialogOpen(true);
@@ -600,6 +783,110 @@ export default function AgendaPage() {
             )}
           </CardContent>
         </Card>
+        )}
+
+        {viewMode === 'mes' && (
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                {format(currentMonth, "MMMM 'de' yyyy", { locale: ptBR })}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {loading ? (
+                <div className="text-center py-8 text-muted-foreground">
+                  Carregando...
+                </div>
+              ) : (
+                <div className="grid grid-cols-7 gap-1">
+                  {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((d) => (
+                    <div
+                      key={d}
+                      className="text-center text-xs font-medium text-muted-foreground p-2"
+                    >
+                      {d}
+                    </div>
+                  ))}
+                  {monthDays.map((day) => {
+                    const dayConsultas = getConsultasByDay(day)
+                    const inMonth = isSameMonth(day, currentMonth)
+                    return (
+                      <div
+                        key={day.toISOString()}
+                        className={`min-h-[96px] border rounded-md p-1 ${
+                          inMonth ? 'bg-background' : 'bg-muted/40 opacity-60'
+                        }`}
+                        onDragOver={(e) => {
+                          e.preventDefault()
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          const id =
+                            e.dataTransfer.getData('text/consulta-id') ||
+                            draggingId
+                          setDraggingId(null)
+                          if (id) {
+                            const src = consultas.find((c) => c.id === id)
+                            const hour = src
+                              ? new Date(src.dataHora).getHours()
+                              : 9
+                            void reagendarConsulta(id, day, hour)
+                          }
+                        }}
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-xs font-medium">
+                            {format(day, 'd')}
+                          </span>
+                          <button
+                            className="text-[10px] text-muted-foreground hover:text-foreground"
+                            onClick={() => handleNewConsulta(day, 9)}
+                          >
+                            +
+                          </button>
+                        </div>
+                        <div className="space-y-0.5">
+                          {dayConsultas.slice(0, 4).map((consulta) => {
+                            const colors = getStatusColors(
+                              consulta.status || 'AGENDADA',
+                            )
+                            return (
+                              <div
+                                key={consulta.id}
+                                draggable
+                                onDragStart={(e) => {
+                                  setDraggingId(consulta.id)
+                                  e.dataTransfer.setData(
+                                    'text/consulta-id',
+                                    consulta.id,
+                                  )
+                                }}
+                                onDragEnd={() => setDraggingId(null)}
+                                className={`${colors.bg} ${colors.text} text-[10px] px-1 py-0.5 rounded truncate cursor-grab`}
+                                onClick={() => {
+                                  setSelectedConsulta(consulta)
+                                  setIsDetailsDialogOpen(true)
+                                }}
+                                title={consulta.paciente?.nome || ''}
+                              >
+                                {format(new Date(consulta.dataHora), 'HH:mm')}{' '}
+                                {consulta.paciente?.nome || 'N/A'}
+                              </div>
+                            )
+                          })}
+                          {dayConsultas.length > 4 && (
+                            <div className="text-[10px] text-muted-foreground">
+                              +{dayConsultas.length - 4}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         )}
 
         {/* Dialog de Criar Consulta */}

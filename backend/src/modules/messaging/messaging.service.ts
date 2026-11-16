@@ -14,11 +14,13 @@ import {
   renderTemplate,
 } from './template-renderer';
 import * as crypto from 'crypto';
+import * as nodemailer from 'nodemailer';
 
 @Injectable()
 export class MessagingService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MessagingService.name);
   private timer: NodeJS.Timeout | null = null;
+  private defaultsReady = new Set<string>();
 
   constructor(
     private prisma: PrismaService,
@@ -30,7 +32,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
       this.processDueOutbox(50).catch((err) =>
         this.logger.warn(`Outbox tick failed: ${err?.message || err}`),
       );
-    }, 30_000);
+    }, 60_000);
   }
 
   onModuleDestroy() {
@@ -47,31 +49,27 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async ensureDefaults(clinicaId: string) {
+    if (this.defaultsReady.has(clinicaId)) return;
     const now = new Date();
+    const existing = await this.prisma.message_templates.findMany({
+      where: { clinicaId },
+      select: { code: true, channel: true },
+    });
+    const have = new Set(existing.map((t) => `${t.code}:${t.channel}`));
     for (const t of DEFAULT_MESSAGE_TEMPLATES) {
-      const existing = await this.prisma.message_templates.findUnique({
-        where: {
-          clinicaId_code_channel: {
-            clinicaId,
-            code: t.code,
-            channel: t.channel,
-          },
+      if (have.has(`${t.code}:${t.channel}`)) continue;
+      await this.prisma.message_templates.create({
+        data: {
+          id: crypto.randomUUID(),
+          clinicaId,
+          code: t.code,
+          name: t.name,
+          channel: t.channel,
+          subject: t.subject,
+          body: t.body,
+          updatedAt: now,
         },
       });
-      if (!existing) {
-        await this.prisma.message_templates.create({
-          data: {
-            id: crypto.randomUUID(),
-            clinicaId,
-            code: t.code,
-            name: t.name,
-            channel: t.channel,
-            subject: t.subject,
-            body: t.body,
-            updatedAt: now,
-          },
-        });
-      }
     }
 
     const consoleProvider = await this.prisma.message_provider_configs.findUnique(
@@ -95,7 +93,79 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    const emailProvider = await this.prisma.message_provider_configs.findUnique(
+      {
+        where: {
+          clinicaId_channel: { clinicaId, channel: 'EMAIL' },
+        },
+      },
+    );
+    if (!emailProvider && process.env.SMTP_HOST) {
+      await this.prisma.message_provider_configs.create({
+        data: {
+          id: crypto.randomUUID(),
+          clinicaId,
+          channel: 'EMAIL',
+          name: 'SMTP',
+          configJson: JSON.stringify({
+            host: process.env.SMTP_HOST,
+            port: Number(process.env.SMTP_PORT || 587),
+            secure: process.env.SMTP_SECURE === 'true',
+            user: process.env.SMTP_USER || '',
+            pass: process.env.SMTP_PASS || '',
+            from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
+          }),
+          enabled: true,
+          updatedAt: now,
+        },
+      });
+    }
+
     await this.getOrCreateRules(clinicaId);
+    this.defaultsReady.add(clinicaId);
+  }
+
+  private async sendViaSmtp(
+    configJson: string | null | undefined,
+    to: string,
+    subject: string,
+    body: string,
+  ): Promise<{ messageId: string }> {
+    const cfg = configJson
+      ? JSON.parse(configJson)
+      : {
+          host: process.env.SMTP_HOST,
+          port: Number(process.env.SMTP_PORT || 587),
+          secure: process.env.SMTP_SECURE === 'true',
+          user: process.env.SMTP_USER,
+          pass: process.env.SMTP_PASS,
+          from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        };
+
+    if (!cfg?.host) {
+      throw new BadRequestException(
+        'SMTP não configurado (provider EMAIL ou env SMTP_HOST)',
+      );
+    }
+
+    const transporter = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port || 587,
+      secure: !!cfg.secure,
+      auth: cfg.user
+        ? { user: cfg.user, pass: cfg.pass || '' }
+        : undefined,
+    });
+
+    const info = await transporter.sendMail({
+      from: cfg.from || cfg.user,
+      to,
+      subject,
+      text: body,
+    });
+
+    this.logger.log(`[SMTP] → ${to}: ${subject} (${info.messageId})`);
+    return { messageId: info.messageId || `smtp-${crypto.randomUUID()}` };
   }
 
   async listTemplates(clinicaId: string) {
@@ -415,11 +485,26 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
         }));
 
       const providerName = provider?.channel || 'CONSOLE';
-      const providerMsgId = `dry-${crypto.randomUUID()}`;
+      let providerMsgId = `dry-${crypto.randomUUID()}`;
+      let rawResponse: Record<string, unknown> = {
+        dryRun: true,
+        at: new Date(),
+      };
 
-      this.logger.log(
-        `[${providerName}] → ${item.channel} ${item.toAddress}: ${item.body.slice(0, 80)}…`,
-      );
+      if (item.channel === 'EMAIL' && providerName === 'EMAIL') {
+        const sent = await this.sendViaSmtp(
+          provider?.configJson,
+          item.toAddress,
+          item.subject || 'Mensagem',
+          item.body,
+        );
+        providerMsgId = sent.messageId;
+        rawResponse = { smtp: true, messageId: sent.messageId };
+      } else {
+        this.logger.log(
+          `[${providerName}] → ${item.channel} ${item.toAddress}: ${item.body.slice(0, 80)}…`,
+        );
+      }
 
       await this.prisma.message_deliveries.create({
         data: {
@@ -429,7 +514,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
           provider: providerName,
           providerMsgId,
           status: 'ACCEPTED',
-          rawResponse: JSON.stringify({ dryRun: true, at: new Date() }),
+          rawResponse: JSON.stringify(rawResponse),
         },
       });
 
